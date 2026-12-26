@@ -1,0 +1,17 @@
+# 运行时数据（聊天记录、记忆、配置、声音、上传的图片视频）
+app/data/
+# 依赖与日志
+app/node_modules/
+app/_server.log
+app/_server.err
+app/server.js.bak*
+app/dist/
+# 安卓构建产物与签名
+android/build/
+android/*.apk
+android/*.apk.idsig
+android/*.keystore
+# 其他
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1627 @@
+/* 林知夏 · 前端 */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+/* 远程隧道偶尔会抽风返回 502/503/504，GET 请求自动重试几次（POST 不重试，避免重复发送） */
+const _origFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+  const retryable = method === 'GET' || method === 'HEAD';
+  const tries = retryable ? 3 : 1;
+  let lastErr;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    try {
+      const r = await _origFetch(input, init);
+      if (retryable && attempt < tries - 1 && (r.status === 502 || r.status === 503 || r.status === 504)) {
+        await new Promise(res => setTimeout(res, 400 * (attempt + 1)));
+        continue;
+      }
+      return r;
+    } catch (e) {
+      lastErr = e;
+      if (!retryable || attempt >= tries - 1) throw e;
+      await new Promise(res => setTimeout(res, 400 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+};
+
+let S = { character: {}, look: {}, memories: [], affection: 20, stage: '初识', mood: '', followups: [], diary: [] };
+let ttsAuto = localStorage.getItem('zx.tts') === '1';
+let suppress = false;   // 开场白/回放期间不自动朗读
+let lastId = '';
+let diaryCache = [];
+
+/* ---------- 初始化 ---------- */
+async function boot() {
+  applyTheme(localStorage.getItem('zx.theme') || 'light');
+  if (window.matchMedia('(max-width: 820px)').matches) { $('input').rows = 1; }
+  await refreshState();
+  renderAll();
+  await refreshChat();
+  suppress = true;      // 回放历史与开场白时不自动朗读
+  connectSSE();
+  // 打开网页时的开场白（每天一条，服务端去重）
+  try {
+    const r = await fetch('/api/greeting', { method: 'POST' });
+    const d = await r.json();
+    if (d.added && d.message) renderMsg(d.message);
+  } catch {}
+  setTimeout(() => { suppress = false; }, 300);
+}
+async function refreshState() {
+  const r = await fetch('/api/state');
+  S = await r.json();
+}
+function renderAll() {
+  $('charName').textContent = S.character.name + ' · ' + S.character.nickname;
+  const nick = S.character.nickname || S.character.name || '她';
+  document.title = S.character.name + (S.character.nickname ? ' · ' + S.character.nickname : '');
+  $('input').placeholder = window.matchMedia('(max-width: 820px)').matches
+    ? `跟${nick}说点什么…`
+    : `跟${nick}说点什么…（Enter 发送，Shift+Enter 换行）`;
+  renderBrand();
+  renderAffection();
+  renderLook();
+  renderWardrobe();
+  renderMems();
+  renderFollowups();
+  renderDiary();
+  $('btnTts').classList.toggle('on', ttsAuto);
+  $('btnTts').innerHTML = (ttsAuto ? '🔊' : '🔇') + '<span class="lbl"> 语音</span>';
+}
+function renderBrand() {
+  $('brandAvatar').innerHTML = S.look.avatar ? `<img src="${S.look.avatar}">` : '';
+}
+let lastAffection = null;
+function showAffDelta(n) {
+  if (!n) return;
+  [document.querySelector('.affection'), $('mobAff')].forEach(host => {
+    if (!host) return;
+    const chip = document.createElement('span');
+    chip.className = 'aff-delta';
+    chip.textContent = (n > 0 ? '+' : '') + n + ' 好感';
+    host.appendChild(chip);
+    setTimeout(() => chip.remove(), 1700);
+  });
+}
+function renderAffection() {
+  $('affFill').style.width = S.affection + '%';
+  $('affNum').textContent = S.affection;
+  $('stageLabel').textContent = S.stage;
+  $('moodLabel').textContent = '心情：' + (S.mood || '…');
+  $('moodLabel').title = S.activity ? '她此刻：' + S.activity : '';
+  $('daysLabel').textContent = '认识第 ' + (S.days || 1) + ' 天';
+  const ma = $('mobAff');
+  if (ma) ma.innerHTML = `<span class="ma-stage">${esc(S.stage)}</span><span class="ma-bar"><i style="width:${S.affection}%"></i></span><span class="ma-num">好感 ${S.affection}</span>`;
+  if (lastAffection !== null && S.affection !== lastAffection) showAffDelta(S.affection - lastAffection);
+  lastAffection = S.affection;
+  applyMoodVisual();
+}
+/* ---- 心情 → 画面氛围 ---- */
+function moodClass(mood) {
+  const m = mood || '';
+  if (/开心|高兴|笑|兴奋|惊喜|乐|甜|期待/.test(m)) return 'm-warm';
+  if (/想念|害羞|撒娇|温柔|喜欢/.test(m)) return 'm-soft';
+  if (/生气|难过|委屈|失落|低落|哭|失望/.test(m)) return 'm-cool';
+  if (/累|困|疲惫|平静|沉思|认真|专注/.test(m)) return 'm-dim';
+  return 'm-warm';
+}
+function photoWraps() { return [$('photoWrap'), $('mobPhotoWrap')].filter(Boolean); }
+function applyMoodVisual() {
+  const wraps = photoWraps();
+  if (!wraps.length) return;
+  const cls = moodClass(S.mood);
+  wraps.forEach(w => { w.classList.remove('m-warm', 'm-soft', 'm-dim', 'm-cool'); w.classList.add(cls); });
+  [$('moodChip'), $('mobMoodChip')].forEach(chip => {
+    if (!chip) return;
+    if (S.mood) { chip.textContent = S.mood; chip.hidden = false; } else chip.hidden = true;
+  });
+}
+function isVideo(url) { return /\.(mp4|m4v|webm|mov|ogv)(\?|$)/i.test(String(url || '')); }
+function renderLook() {
+  const src = S.look.photo || '';
+  const media = (id) => isVideo(src)
+    ? `<video${id ? ` id="${id}"` : ''} class="photo-media" src="${src}" autoplay muted loop playsinline preload="auto"></video>`
+    : `<img${id ? ` id="${id}"` : ''} class="photo-media" src="${src}" alt="形象照">`;
+  $('photoSlot').innerHTML = media('photo');
+  const mobSlot = $('mobPhotoSlot');
+  if (mobSlot) mobSlot.innerHTML = media('');
+  const cur = (S.look.wardrobe || []).find(o => o.id === S.look.currentOutfit);
+  [$('outfitChip'), $('mobOutfitChip')].forEach(chip => {
+    if (!chip) return;
+    if (cur) { chip.textContent = '👗 ' + cur.label; chip.hidden = false; } else chip.hidden = true;
+  });
+}
+/* ---- 衣橱 ---- */
+let wbDrag = null;
+let wbSuppressClick = false;
+function initWardrobeDrag() {
+  const box = $('wardrobe');
+  if (!box || box.dataset.dragInit) return;
+  box.dataset.dragInit = '1';
+  box.addEventListener('pointerdown', e => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const card = e.target.closest('.outfit:not(.add)');
+    if (!card || e.target.closest('button')) return;
+    wbDrag = { el: card, id: card.dataset.id, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, active: false, timer: null, touch: e.pointerType === 'touch' };
+    if (wbDrag.touch) wbDrag.timer = setTimeout(() => { if (wbDrag) startWbDrag(); }, 380);
+  });
+  window.addEventListener('pointermove', e => {
+    if (!wbDrag || e.pointerId !== wbDrag.pointerId) return;
+    const dx = e.clientX - wbDrag.startX, dy = e.clientY - wbDrag.startY;
+    if (!wbDrag.active) {
+      if (wbDrag.touch) {
+        if (Math.hypot(dx, dy) > 10) { clearTimeout(wbDrag.timer); wbDrag = null; }
+        return;
+      }
+      if (Math.hypot(dx, dy) < 6) return;
+      startWbDrag();
+    }
+    if (!wbDrag || !wbDrag.active) return;
+    e.preventDefault();
+    moveWbDrag(e.clientX, e.clientY);
+  });
+  const end = e => {
+    if (!wbDrag || (e.pointerId !== undefined && e.pointerId !== wbDrag.pointerId)) return;
+    clearTimeout(wbDrag.timer);
+    const wasActive = wbDrag.active;
+    const el = wbDrag.el;
+    wbDrag = null;
+    if (wasActive) {
+      el.classList.remove('dragging');
+      box.classList.remove('dragging-wardrobe');
+      wbSuppressClick = true;
+      setTimeout(() => { wbSuppressClick = false; }, 80);
+      saveWardrobeOrder();
+    }
+  };
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+  document.addEventListener('touchmove', e => { if (wbDrag && wbDrag.active) e.preventDefault(); }, { passive: false });
+}
+function startWbDrag() {
+  if (!wbDrag) return;
+  wbDrag.active = true;
+  wbDrag.el.classList.add('dragging');
+  $('wardrobe').classList.add('dragging-wardrobe');
+  try { wbDrag.el.setPointerCapture && wbDrag.el.setPointerCapture(wbDrag.pointerId); } catch {}
+}
+function moveWbDrag(x, y) {
+  const box = $('wardrobe');
+  const el = wbDrag.el;
+  const under = document.elementFromPoint(x, y);
+  const target = under && under.closest ? under.closest('.outfit:not(.add)') : null;
+  if (!target || target === el || !box.contains(target)) return;
+  const r = target.getBoundingClientRect();
+  if (x < r.left + r.width / 2) box.insertBefore(el, target);
+  else box.insertBefore(el, target.nextSibling);
+}
+async function saveWardrobeOrder() {
+  const ids = [...document.querySelectorAll('#wardrobe .outfit:not(.add)')].map(d => d.dataset.id).filter(Boolean);
+  const cur = (S.look.wardrobe || []).map(o => o.id);
+  if (ids.length === cur.length && ids.every((id, i) => id === cur[i])) return;
+  try {
+    const r = await fetch('/api/wardrobe/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+    const j = await r.json();
+    if (j.look) { S.look = j.look; renderLook(); renderWardrobe(); }
+  } catch {}
+}
+function renderWardrobe() {
+  const box = $('wardrobe');
+  box.innerHTML = '';
+  const list = S.look.wardrobe || [];
+  $('wardrobeCount').textContent = list.length + ' 套';
+  list.forEach(o => {
+    const d = document.createElement('div');
+    d.className = 'outfit' + (o.id === S.look.currentOutfit ? ' on' : '');
+    d.dataset.id = o.id;
+    d.title = o.desc || o.label;
+    const vid = o.kind === 'video' || isVideo(o.file);
+    const media = vid
+      ? `<video src="${o.file}" muted loop autoplay playsinline preload="metadata"></video><span class="vbadge">▶</span>`
+      : `<img src="${o.file}" alt="${esc(o.label)}">`;
+    d.innerHTML = `${media}<div class="olabel">${esc(o.label)}</div><button class="orep" title="更换这套造型的图片/视频">⇄</button><button class="oedit" title="编辑名字和说明">✎</button><button class="odel" title="从衣橱移除">✕</button>`;
+    d.onclick = async e => {
+      if (wbSuppressClick) return;
+      if (e.target.classList.contains('odel') || e.target.classList.contains('orep') || e.target.classList.contains('oedit')) return;
+      if (o.id === S.look.currentOutfit) return;
+      await wearOutfit(o.id);
+    };
+    const rep = d.querySelector('.orep');
+    if (rep) rep.onclick = e => {
+      e.stopPropagation();
+      replaceOutfitId = o.id;
+      $('outfitFile').click();
+    };
+    const ed = d.querySelector('.oedit');
+    if (ed) ed.onclick = e => {
+      e.stopPropagation();
+      openOutfitEdit(o);
+    };
+    const del = d.querySelector('.odel');
+    if (del) del.onclick = async e => {
+      e.stopPropagation();
+      if (!confirm(`把「${o.label}」从衣橱移除？`)) return;
+      const r = await fetch('/api/wardrobe/del', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: o.id }) });
+      const j = await r.json();
+      if (!r.ok) { alert(j.error || '删除失败'); return; }
+      if (j.look) { S.look = j.look; renderLook(); renderWardrobe(); }
+    };
+    box.appendChild(d);
+  });
+  const add = document.createElement('div');
+  add.className = 'outfit add';
+  add.innerHTML = '<div><span>＋</span>新衣服</div>';
+  add.onclick = () => $('outfitFile').click();
+  box.appendChild(add);
+}
+async function wearOutfit(id) {
+  const r = await fetch('/api/wardrobe/wear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  const j = await r.json();
+  if (j.look) { S.look = j.look; renderLook(); renderWardrobe(); }
+}
+initWardrobeDrag();
+
+/* ---------- 对话 ---------- */
+async function refreshChat() {
+  const r = await fetch('/api/chat');
+  const chat = await r.json();
+  $('log').innerHTML = '';
+  chat.forEach(m => renderMsg(m, true));
+  lastId = chat.length ? chat[chat.length - 1].id : '';
+  markLastAssistant();
+  $('log').scrollTop = $('log').scrollHeight;
+}
+function markLastAssistant() {
+  const log = $('log');
+  log.querySelectorAll('.msg.last-assistant').forEach(el => el.classList.remove('last-assistant'));
+  const list = [...log.querySelectorAll('.msg:not(.me)')];
+  const last = list[list.length - 1];
+  if (last) last.classList.add('last-assistant');
+}
+function renderMsg(m, suppressTts) {
+  const log = $('log');
+  if (m.ephemeral) {
+    const d = document.createElement('div');
+    d.className = 'sysnote';
+    d.textContent = m.text;
+    log.appendChild(d);
+    return;
+  }
+  const w = document.createElement('div');
+  w.className = 'msg' + (m.role === 'user' ? ' me' : '');
+  w.dataset.msgId = m.id;
+  if (log.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`)) return; // 去重
+  const av = document.createElement('div');
+  av.className = 'av';
+  av.innerHTML = m.role === 'user' ? '你' : (S.look.avatar ? `<img src="${S.look.avatar}">` : esc((S.character.nickname || S.character.name || '她').slice(0, 1)));
+  const b = document.createElement('div');
+  const tag = m.type === 'proactive' ? ' · 主动消息' : m.type === 'gift' ? ' · 收下礼物' + (m.toneLabel ? ' · ' + m.toneLabel : '') : '';
+  const isStickerOnly = m.type === 'sticker' && m.sticker;
+  const bubbleHtml = m.sticker
+    ? `<div class="bubble${isStickerOnly ? ' has-sticker' : ''}">${isStickerOnly ? '' : esc(m.text)}${m.sticker ? `<img class="sticker-img" src="${m.sticker}" alt="表情包">` : ''}</div>`
+    : `<div class="bubble">${esc(m.text)}</div>`;
+  const ops = `<div class="msg-ops">${m.role !== 'user' && m.text && !isStickerOnly ? '<button class="speak">▶ 读</button>' : ''}${m.role !== 'user' ? '<button class="mop regen" title="换一条回复（重新生成）">🔄 重新生成</button>' : ''}<button class="mop edit" title="编辑这条消息">✎</button><button class="mop del" title="删除这条消息">🗑</button></div>`;
+  b.innerHTML = `<div class="who">${m.role === 'user' ? '你' : esc(S.character.nickname || S.character.name || '她')} · ${esc(m.at)}${tag}</div>${bubbleHtml}${ops}`;
+  const sp = b.querySelector('.speak');
+  if (sp) sp.onclick = () => speak(m.text);
+  const regen = b.querySelector('.regen');
+  if (regen) regen.onclick = async () => {
+    if (regen.disabled) return;
+    regen.disabled = true; regen.textContent = '生成中…';
+    try {
+      const r = await fetch('/api/chat/regen', { method: 'POST' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || '重新生成失败');
+      await refreshChat();
+    } catch (e) {
+      alert(e.message);
+      regen.disabled = false; regen.textContent = '🔄 重新生成';
+    }
+  };
+  const edit = b.querySelector('.edit');
+  if (edit) edit.onclick = () => startEditMsg(w, m, b);
+  const del = b.querySelector('.del');
+  if (del) del.onclick = async () => {
+    if (!confirm('删除这条消息？')) return;
+    const r = await fetch('/api/chat/del', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: m.id }) });
+    if (r.ok) await refreshChat();
+  };
+  w.append(av, b);
+  log.appendChild(w);
+  if (m.role !== 'user') markLastAssistant();
+  log.scrollTop = log.scrollHeight;
+}
+function startEditMsg(w, m, b) {
+  if (b.querySelector('.edit-box')) return;
+  const bubble = b.querySelector('.bubble');
+  if (!bubble) return;
+  const box = document.createElement('div');
+  box.className = 'edit-box';
+  box.innerHTML = `<textarea class="edit-ta" rows="3"></textarea><div class="edit-ops"><button type="button" class="small ghost edit-cancel">取消</button><button type="button" class="small primary edit-save">保存</button></div>`;
+  const ta = box.querySelector('.edit-ta');
+  ta.value = m.text || '';
+  bubble.replaceWith(box);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  box.querySelector('.edit-cancel').onclick = () => refreshChat();
+  box.querySelector('.edit-save').onclick = async () => {
+    const text = ta.value.trim();
+    if (!text) { alert('内容不能为空'); return; }
+    const r = await fetch('/api/chat/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: m.id, text }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || '保存失败'); return; }
+    await refreshChat();
+  };
+}
+
+/* 「正在发送」占位气泡 */
+function renderPending(text) {
+  const log = $('log');
+  const w = document.createElement('div');
+  w.id = 'pendingMsg';
+  w.className = 'msg me';
+  const av = document.createElement('div');
+  av.className = 'av';
+  av.textContent = '你';
+  const b = document.createElement('div');
+  b.innerHTML = `<div class="who">你 · 正在发送</div><div class="bubble">${esc(text)}</div>`;
+  w.append(av, b);
+  log.appendChild(w);
+  log.scrollTop = log.scrollHeight;
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const input = $('input');
+  const t = input.value.trim();
+  if (!t) {
+    if (pendingSticker) { const s = pendingSticker; pendingSticker = null; renderPendingSticker(); await sendStickerOnly(s); }
+    return;
+  }
+  const sid = pendingSticker ? pendingSticker.id : null;
+  input.value = '';
+  pendingSticker = null;
+  renderPendingSticker();
+  const btn = $('sendBtn');
+  btn.disabled = true; btn.textContent = '…';
+  document.getElementById('pendingMsg')?.remove();
+  renderPending(t);
+  $('photoWrap').classList.add('thinking'); $('thinkingChip').hidden = false;
+  try {
+    const reqId = 'r' + Date.now() + Math.random().toString(36).slice(2, 8);
+    const payload = Object.assign({ text: t, reqId }, sid ? { stickerId: sid } : {});
+    let r = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        if (r.status === 502 || r.status === 503 || r.status === 504) {
+          let serverErr = false;
+          try { const j = await r.clone().json(); if (j && j.error) serverErr = true; } catch {}
+          if (!serverErr && attempt < 2) { await new Promise(res => setTimeout(res, 700 * (attempt + 1))); continue; }
+        }
+        break;
+      } catch (e) {
+        if (attempt >= 2) throw e;
+        await new Promise(res => setTimeout(res, 700 * (attempt + 1)));
+      }
+    }
+    if (!r.ok) {
+      let msg = '发送失败';
+      try { const j = await r.json(); if (j && j.error) msg = j.error; } catch {}
+      throw new Error(msg);
+    }
+    document.getElementById('pendingMsg')?.remove();
+    $('photoWrap').classList.remove('thinking'); $('thinkingChip').hidden = true;
+    await refreshState();
+    renderAffection(); renderMems(); renderFollowups();
+  } catch (err) {
+    document.getElementById('pendingMsg')?.remove();
+    $('photoWrap').classList.remove('thinking'); $('thinkingChip').hidden = true;
+    await refreshChat().catch(() => {});
+    alert('发送失败：' + err.message);
+  }
+  btn.disabled = false; btn.textContent = '发送';
+};
+$('input').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); }
+};
+
+/* ---------- SSE 实时推送 ---------- */
+function connectSSE() {
+  const es = new EventSource('/api/events');
+  es.onmessage = ev => {
+    const d = JSON.parse(ev.data);
+    if (d.type === 'message') {
+      document.getElementById('pendingMsg')?.remove();
+      renderMsg(d.message);
+      if (d.message.role === 'assistant' && !suppress && ttsAuto) speak(d.message.text);
+      lastId = d.message.id;
+    } else if (d.type === 'state') {
+      S.affection = d.affection; S.stage = d.stage; S.mood = d.mood; renderAffection();
+    } else if (d.type === 'chat') {
+      refreshChat();
+    } else if (d.type === 'memory') {
+      refreshState().then(() => renderMems());
+    } else if (d.type === 'look' && d.look) {
+      S.look = d.look; renderBrand(); renderLook(); renderWardrobe();
+    } else if (d.type === 'followups') {
+      refreshState().then(() => renderFollowups());
+    } else if (d.type === 'diary') {
+      loadDiary();
+    } else if (d.type === 'stickers') {
+      refreshState().then(() => renderStickers());
+    } else if (d.type === 'reload') {
+      location.reload();
+    }
+  };
+}
+
+/* ---------- 语音（Edge 神经语音，失败时回退浏览器语音） ---------- */
+let currentAudio = null;
+let speakSeq = 0;
+function stopSpeaking() {
+  speakSeq++;
+  if (currentAudio) { try { currentAudio.pause(); } catch {} currentAudio = null; }
+  try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch {}
+  photoWraps().forEach(w => w.classList.remove('speaking'));
+}
+function speakLocal(text) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const v = speechSynthesis.getVoices().find(v => /zh[-_]/i.test(v.lang) && /female|女|Xiaoxiao|Xiaoyi/i.test(v.name)) || speechSynthesis.getVoices().find(v => /zh[-_]/i.test(v.lang));
+  if (v) u.voice = v;
+  u.lang = 'zh-CN';
+  u.rate = 1.0;
+  speechSynthesis.speak(u);
+}
+async function speak(text) {
+  stopSpeaking();
+  const seq = speakSeq;
+  const setSpeaking = on => photoWraps().forEach(w => w.classList.toggle('speaking', on));
+  try {
+    const r = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    if (!r.ok) throw new Error('tts ' + r.status);
+    const blob = await r.blob();
+    if (seq !== speakSeq) return; // 等音频期间已经被关掉/打断
+    if (blob.size < 500) throw new Error('empty audio');
+    const url = URL.createObjectURL(blob);
+    const a = new Audio(url);
+    currentAudio = a;
+    setSpeaking(true);
+    a.play().catch(() => { if (seq !== speakSeq) { URL.revokeObjectURL(url); return; } setSpeaking(false); URL.revokeObjectURL(url); speakLocal(text); });
+    a.onended = () => { setSpeaking(false); if (currentAudio === a) currentAudio = null; URL.revokeObjectURL(url); };
+  } catch {
+    if (seq !== speakSeq) return;
+    setSpeaking(false);
+    speakLocal(text);
+  }
+}
+if ('speechSynthesis' in window) speechSynthesis.getVoices();
+$('btnTts').onclick = () => {
+  ttsAuto = !ttsAuto;
+  localStorage.setItem('zx.tts', ttsAuto ? '1' : '0');
+  if (!ttsAuto) stopSpeaking();
+  renderAll();
+};
+
+/* ---------- 语音输入（浏览器识别，Chrome/Edge 可用） ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recog = null, listening = false;
+if (SR) {
+  $('btnMic').hidden = false;
+  $('btnMic').onclick = () => {
+    if (listening) { recog && recog.stop(); return; }
+    recog = new SR();
+    recog.lang = 'zh-CN';
+    recog.interimResults = true;
+    recog.continuous = false;
+    const base = $('input').value;
+    recog.onstart = () => { listening = true; $('btnMic').classList.add('on'); $('btnMic').textContent = '⏹'; };
+    recog.onresult = ev => {
+      let txt = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+      $('input').value = (base ? base + ' ' : '') + txt;
+    };
+    recog.onend = () => { listening = false; $('btnMic').classList.remove('on'); $('btnMic').textContent = '🎤'; };
+    recog.onerror = () => { listening = false; $('btnMic').classList.remove('on'); $('btnMic').textContent = '🎤'; };
+    recog.start();
+  };
+}
+
+/* ---------- 记忆（权重 / 置顶 / 淡化） ---------- */
+function stars(n) { return '★'.repeat(n) + '☆'.repeat(5 - n); }
+const MEM_TIERS = [
+  { key: 'core', label: '核心记忆', hint: '置顶或 4~5 星 · 永远记得' },
+  { key: 'important', label: '重要记忆', hint: '3 星 · 会记很久' },
+  { key: 'daily', label: '日常记忆', hint: '1~2 星 · 慢慢会淡' },
+];
+function memTierOf(m) {
+  if (m.tier) return m.tier;
+  if (m.pinned || (m.weight || 3) >= 4) return 'core';
+  if ((m.weight || 3) === 3) return 'important';
+  return 'daily';
+}
+function renderMems() {
+  const box = $('memList');
+  box.innerHTML = '';
+  const mems = S.memories || [];
+  if (!mems.length) { box.innerHTML = '<p class="hint">还没有记忆。聊几句关于你的事，或点「重新抽取」。</p>'; return; }
+  const groups = { core: [], important: [], daily: [] };
+  mems.forEach(m => groups[memTierOf(m)].push(m));
+  MEM_TIERS.forEach(t => {
+    const list = groups[t.key];
+    if (!list.length) return;
+    list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.weight || 3) - (a.weight || 3) || String(b.created || '').localeCompare(String(a.created || '')));
+    const head = document.createElement('div');
+    head.className = 'mem-group';
+    head.innerHTML = `<b>${t.label}</b><span class="sub">${list.length} 条 · ${t.hint}</span>`;
+    box.appendChild(head);
+    list.forEach(m => {
+      const d = document.createElement('div');
+      d.className = 'mem' + (m.on === false ? ' off' : '') + (m.pinned ? ' pinned' : '');
+      const w = m.weight || 3;
+      d.innerHTML = `<div><span class="tag">${esc(m.tag)}</span>${m.pinned ? '<span class="tag pin">置顶</span>' : ''}${m.faded ? '<span class="tag faded">已淡化</span>' : ''}<span class="sub">${esc((m.created || '').slice(0, 10))} · ${esc(m.source || '')}</span></div>
+        <div class="txt">${esc(m.text)}</div>
+        <div class="ops">
+          <button data-a="pin" title="置顶的记忆不会淡化，且优先进入她的上下文">${m.pinned ? '取消置顶' : '置顶'}</button>
+          <button data-a="w" title="重要度（点一下升一星，5 星后回到 1 星）">${stars(w)}</button>
+          <button data-a="t">${m.on === false ? '启用' : '关掉'}</button>
+          <button data-a="d">删除</button>
+        </div>`;
+      d.querySelector('[data-a=pin]').onclick = async () => { await fetch('/api/memory/pin/' + m.id, { method: 'POST' }); await refreshState(); renderMems(); };
+      d.querySelector('[data-a=w]').onclick = async () => {
+        const next = (w % 5) + 1;
+        await fetch('/api/memory/weight', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: m.id, weight: next }) });
+        await refreshState(); renderMems();
+      };
+      d.querySelector('[data-a=t]').onclick = async () => { await fetch('/api/memory/toggle/' + m.id, { method: 'POST' }); await refreshState(); renderMems(); };
+      d.querySelector('[data-a=d]').onclick = async () => { await fetch('/api/memory/del/' + m.id, { method: 'POST' }); await refreshState(); renderMems(); };
+      box.appendChild(d);
+    });
+  });
+}
+$('btnRescan').onclick = async () => {
+  const r = await fetch('/api/memory/rescan', { method: 'POST' });
+  const d = await r.json();
+  alert(d.added ? '新增 ' + d.added + ' 条记忆' : '没有抽到新记忆');
+  await refreshState(); renderMems();
+};
+$('btnAddMem').onclick = async () => {
+  const v = prompt('一条记忆，例如「喜好：手冲浅烘」');
+  if (!v) return;
+  await fetch('/api/memory/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tag: '手动', text: v }) });
+  await refreshState(); renderMems();
+};
+
+/* ---------- 她记着的事（跟进） ---------- */
+function fmtDue(iso) {
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function renderFollowups() {
+  const box = $('followList');
+  const list = (S.followups || []).slice().sort((a, b) => {
+    const ai = a.kind === 'important' ? 0 : 1, bi = b.kind === 'important' ? 0 : 1;
+    if (ai !== bi) return ai - bi;
+    if (ai === 0) return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    return new Date(a.dueAt) - new Date(b.dueAt);
+  });
+  const open = list.filter(f => !f.done);
+  $('followBadge').hidden = !open.length;
+  $('followBadge').textContent = open.length;
+  box.innerHTML = '';
+  if (!list.length) { box.innerHTML = '<p class="hint">还没有记着的事。你聊天时提到「明天面试」「下周三开会」这类安排，她会自动记下来，到时间主动问你；每聊 12 轮，她还会把其中重要的事记到这里。</p>'; return; }
+  list.forEach(f => {
+    const important = f.kind === 'important';
+    const d = document.createElement('div');
+    d.className = 'mem follow' + (f.done ? ' off' : '') + (important ? ' important' : '');
+    const status = f.done ? '已了结' : important ? '记着' : f.asked ? '已问过' : '到点会问';
+    const meta = important ? `重要度 ${'★'.repeat(f.importance || 3)} · ${esc((f.createdAt || '').slice(0, 10))}` : esc(fmtDue(f.dueAt));
+    d.innerHTML = `<div><span class="tag${important ? ' pin' : ''}">${status}</span><span class="sub">${meta}</span></div>
+      <div class="txt">${esc(f.text)}</div>
+      <div class="ops">${f.done ? '' : '<button data-a="done">了结</button>'}<button data-a="del">删除</button></div>`;
+    const done = d.querySelector('[data-a=done]');
+    if (done) done.onclick = async () => { await fetch('/api/followup/done/' + f.id, { method: 'POST' }); await refreshState(); renderFollowups(); };
+    d.querySelector('[data-a=del]').onclick = async () => { await fetch('/api/followup/del/' + f.id, { method: 'POST' }); await refreshState(); renderFollowups(); };
+    box.appendChild(d);
+  });
+}
+$('btnAddFollow').onclick = async () => {
+  const text = prompt('她该记着什么事？例如「明天上午十点面试」');
+  if (!text) return;
+  await fetch('/api/followup/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+  await refreshState(); renderFollowups();
+};
+
+/* ---------- 她的日记 ---------- */
+async function loadDiary() {
+  try { diaryCache = await (await fetch('/api/diary')).json(); } catch { diaryCache = []; }
+  renderDiary();
+  renderDiaryModal();
+}
+function renderDiary() {
+  const box = $('diaryList');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!diaryCache.length) { box.innerHTML = '<p class="hint">她还没有写过日记。每晚她会自己写一篇，你也可以随时点上面的按钮让她根据聊天写一篇。</p>'; return; }
+  diaryCache.slice().reverse().forEach(e => box.appendChild(diaryCard(e)));
+}
+function diaryCard(e) {
+  const d = document.createElement('div');
+  d.className = 'mem diary';
+  const t = e.createdAt ? new Date(e.createdAt) : null;
+  const time = t ? `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` : '';
+  d.innerHTML = `<div><span class="tag">${esc(e.date)}${time ? ' ' + time : ''}</span><span class="sub">${esc(e.mood || '')}</span></div>
+    <div class="txt">${esc(e.text)}</div>
+    <div class="ops"><button data-a="read">▶ 读给我听</button></div>`;
+  d.querySelector('[data-a=read]').onclick = () => speak(e.text);
+  return d;
+}
+function renderDiaryModal() {
+  const box = $('diaryModalList');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!diaryCache.length) { box.innerHTML = '<p class="hint">还没有日记。</p>'; return; }
+  diaryCache.slice().reverse().forEach(e => box.appendChild(diaryCard(e)));
+}
+async function writeDiaryNow() {
+  const btn = $('btnWriteDiary'); if (btn) { btn.disabled = true; btn.textContent = '她在写…'; }
+  const btn2 = $('diaryWriteBtn'); if (btn2) { btn2.disabled = true; btn2.textContent = '她在写…'; }
+  try {
+    const r = await fetch('/api/diary/generate', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) alert(d.error || '写日记失败');
+    if (d.diary) diaryCache = d.diary;
+    renderDiary(); renderDiaryModal();
+  } catch {}
+  if (btn) { btn.disabled = false; btn.textContent = '根据聊天写一篇日记'; }
+  if (btn2) { btn2.disabled = false; btn2.textContent = '根据聊天写一篇日记'; }
+}
+$('btnWriteDiary').onclick = writeDiaryNow;
+$('diaryWriteBtn').onclick = writeDiaryNow;
+$('btnDiary').onclick = async () => { await loadDiary(); $('dlgDiary').showModal(); };
+$('diaryClose').onclick = () => $('dlgDiary').close();
+
+/* ---------- 礼物 ---------- */
+function renderGifts() {
+  const box = $('giftGrid');
+  box.innerHTML = '';
+  const today = new Date().toISOString().slice(0, 10);
+  (S.giftCatalog || []).forEach(g => {
+    const sent = (S.gifts || []).some(x => x.id === g.id && x.date === today);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'gift' + (sent ? ' sent' : '');
+    b.disabled = sent;
+    b.innerHTML = `<span class="gemoji">${g.emoji}</span><b>${esc(g.label)}</b><small>${esc(g.desc)}</small><em>${sent ? '今天已送过' : '好感 +' + g.affection}</em>`;
+    b.onclick = async () => {
+      b.disabled = true;
+      const r = await fetch('/api/gift', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: g.id }) });
+      const j = await r.json();
+      if (!r.ok) { alert(j.error || '送礼失败'); b.disabled = false; return; }
+      $('dlgGift').close();
+      await refreshState(); renderAffection(); renderGifts();
+    };
+    box.appendChild(b);
+  });
+}
+$('btnGift').onclick = () => { renderGifts(); $('dlgGift').showModal(); };
+$('giftClose').onclick = () => $('dlgGift').close();
+
+/* ---------- 右侧标签页 ---------- */
+document.querySelectorAll('.tab').forEach(t => {
+  t.onclick = () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+    document.querySelectorAll('.tab-body').forEach(b => { b.hidden = b.id !== 'tab-' + t.dataset.tab; });
+  };
+});
+
+/* ---------- 手机端抽屉 ---------- */
+function closeDrawers() {
+  $('lookPanel').classList.remove('open');
+  $('memPanel').classList.remove('open');
+  $('drawerBackdrop').classList.remove('show');
+}
+function toggleDrawer(which) {
+  const panel = which === 'look' ? $('lookPanel') : $('memPanel');
+  const other = which === 'look' ? $('memPanel') : $('lookPanel');
+  const willOpen = !panel.classList.contains('open');
+  other.classList.remove('open');
+  panel.classList.toggle('open', willOpen);
+  $('drawerBackdrop').classList.toggle('show', willOpen);
+}
+$('btnLookMobile').onclick = () => toggleDrawer('look');
+$('btnMemMobile').onclick = () => toggleDrawer('mem');
+$('closeLook').onclick = closeDrawers;
+$('closeMem').onclick = closeDrawers;
+$('drawerBackdrop').onclick = closeDrawers;
+
+/* ---------- 深色模式 ---------- */
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $('btnTheme').textContent = theme === 'dark' ? '☀️' : '🌙';
+}
+$('btnTheme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('zx.theme', next);
+  applyTheme(next);
+};
+$('btnThemeInSettings').onclick = () => $('btnTheme').click();
+
+/* ---------- 形象 ---------- */
+async function setLook(payload) {
+  const r = await fetch('/api/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const d = await r.json();
+  S.look = d.look;
+  renderBrand(); renderLook();
+}
+let pickMode = 'photo';
+const MAX_VIDEO = 30 * 1024 * 1024;
+function readDataURL(file) {
+  return new Promise((res, rej) => {
+    const rd = new FileReader();
+    rd.onload = () => res(rd.result);
+    rd.onerror = () => rej(new Error('读取文件失败'));
+    rd.readAsDataURL(file);
+  });
+}
+$('btnPhotoUp').onclick = () => { pickMode = 'photo'; $('imgPick').click(); };
+$('btnAvatarUp').onclick = () => { pickMode = 'avatar'; $('imgPick').click(); };
+$('imgPick').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (f.type.startsWith('video/')) {
+    if (pickMode === 'avatar') { alert('头像请用图片；视频可以用作形象照或衣橱造型。'); e.target.value = ''; return; }
+    if (f.size > MAX_VIDEO) { alert('视频太大了，请控制在 30MB 以内。'); e.target.value = ''; return; }
+    const dataUrl = await readDataURL(f);
+    await setLook({ photo: dataUrl });
+  } else {
+    const dataUrl = await shrink(f, 768);
+    await setLook({ [pickMode]: dataUrl });
+    if (pickMode === 'avatar') await refreshChat();
+  }
+  e.target.value = '';
+};
+
+/* ---- 新衣服：选图/视频 → 填名字描述 → 挂进衣橱 ---- */
+let pendingOutfitImg = '';
+let replaceOutfitId = '';
+let editingOutfitId = '';
+function openOutfitEdit(o) {
+  editingOutfitId = o.id;
+  pendingOutfitImg = '';
+  const vid = o.kind === 'video' || isVideo(o.file);
+  $('outfitPreview').innerHTML = vid
+    ? `<video src="${o.file}" autoplay muted loop playsinline></video>`
+    : `<img src="${o.file}" alt="">`;
+  $('outfitTitle').textContent = '编辑造型';
+  $('outfitLabel').value = o.label || '';
+  $('outfitDesc').value = o.desc || '';
+  $('outfitSave').textContent = '保存修改';
+  $('dlgOutfit').showModal();
+  $('outfitLabel').focus();
+}
+$('btnAddOutfit').onclick = () => { replaceOutfitId = ''; editingOutfitId = ''; $('outfitFile').click(); };
+$('outfitFile').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const isVid = f.type.startsWith('video/');
+  if (isVid && f.size > MAX_VIDEO) { alert('视频太大了，请控制在 30MB 以内。'); e.target.value = ''; replaceOutfitId = ''; return; }
+  const dataUrl = isVid ? await readDataURL(f) : await shrink(f, 900);
+  e.target.value = '';
+  if (replaceOutfitId) {
+    const id = replaceOutfitId; replaceOutfitId = '';
+    const r = await fetch('/api/wardrobe/replace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, image: dataUrl }) });
+    const j = await r.json();
+    if (!r.ok) { alert(j.error || '更换失败'); return; }
+    if (j.look) { S.look = j.look; renderLook(); renderWardrobe(); }
+    return;
+  }
+  pendingOutfitImg = dataUrl;
+  editingOutfitId = '';
+  $('outfitPreview').innerHTML = isVid
+    ? `<video src="${pendingOutfitImg}" autoplay muted loop playsinline></video>`
+    : `<img src="${pendingOutfitImg}">`;
+  $('outfitTitle').textContent = '放进衣橱';
+  $('outfitSave').textContent = '挂进衣橱并换上';
+  $('outfitLabel').value = '';
+  $('outfitDesc').value = '';
+  $('dlgOutfit').showModal();
+  $('outfitLabel').focus();
+};
+$('outfitCancel').onclick = () => { $('dlgOutfit').close(); pendingOutfitImg = ''; editingOutfitId = ''; };
+$('outfitSave').onclick = async () => {
+  const label = $('outfitLabel').value.trim() || '新造型';
+  const desc = $('outfitDesc').value.trim();
+  if (editingOutfitId) {
+    const id = editingOutfitId;
+    const r = await fetch('/api/wardrobe/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, label, desc }) });
+    const j = await r.json();
+    if (!r.ok) { alert(j.error || '保存失败'); return; }
+    if (j.look) { S.look = j.look; renderLook(); renderWardrobe(); }
+    $('dlgOutfit').close();
+    editingOutfitId = '';
+    return;
+  }
+  if (!pendingOutfitImg) return;
+  const r = await fetch('/api/wardrobe/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: pendingOutfitImg, label, desc }) });
+  const j = await r.json();
+  if (j.look) { S.look = j.look; renderLook(); renderWardrobe(); }
+  $('dlgOutfit').close();
+  pendingOutfitImg = '';
+};
+function shrink(file, max) {
+  return new Promise(res => {
+    const rd = new FileReader();
+    rd.onload = () => {
+      const im = new Image();
+      im.onload = () => {
+        const s = Math.min(1, max / Math.max(im.width, im.height));
+        const c = document.createElement('canvas');
+        c.width = im.width * s; c.height = im.height * s;
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        res(c.toDataURL('image/jpeg', 0.85));
+      };
+      im.src = rd.result;
+    };
+    rd.readAsDataURL(file);
+  });
+}
+
+/* ---------- 设置 ---------- */
+let voiceCatalog = [];
+let voiceEngine = { alive: false, starting: false, installed: false, error: '' };
+let previewAudio = null;
+async function loadVoices() {
+  try {
+    const r = await fetch('/api/tts/voices');
+    const d = await r.json();
+    voiceCatalog = d.voices || [];
+    voiceEngine = d.engine || voiceEngine;
+  } catch { voiceCatalog = []; }
+  const sel = $('cfgVoice');
+  const keep = sel.value;
+  sel.innerHTML = '';
+  const groups = {};
+  voiceCatalog.forEach(v => { (groups[v.group] = groups[v.group] || []).push(v); });
+  Object.keys(groups).forEach(g => {
+    const og = document.createElement('optgroup');
+    og.label = g;
+    groups[g].forEach(v => {
+      const o = document.createElement('option');
+      o.value = v.id;
+      o.textContent = v.label;
+      og.appendChild(o);
+    });
+    sel.appendChild(og);
+  });
+  if (keep && voiceCatalog.some(v => v.id === keep)) sel.value = keep;
+  renderCustomVoices();
+}
+function renderCustomVoices() {
+  const box = $('customVoiceList');
+  if (!box) return;
+  const list = voiceCatalog.filter(v => v.engine === 'gpt-sovits');
+  box.innerHTML = '';
+  if (!list.length) {
+    box.innerHTML = '<p class="hint" style="margin:0 0 8px">还没有自定义声音。上传一段 3~10 秒的清晰人声，就能让她用这个声音说话。</p>';
+    return;
+  }
+  list.forEach(v => {
+    const d = document.createElement('div');
+    d.className = 'cv-item' + ($('cfgVoice').value === v.id ? ' on' : '');
+    d.innerHTML = `<div class="cv-main"><b>${esc(v.label)}</b><span class="sub">${esc(v.desc || '')}</span></div><button type="button" class="small cv-use">选用</button><button type="button" class="small cv-del" title="删除">✕</button>`;
+    d.querySelector('.cv-use').onclick = () => { $('cfgVoice').value = v.id; updateVoiceDesc(); renderCustomVoices(); };
+    d.querySelector('.cv-del').onclick = async () => {
+      if (!confirm('删除自定义声音「' + v.label + '」？')) return;
+      const id = v.id.replace(/^custom:/, '');
+      const r = await fetch('/api/voices/del', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+      if (r.ok) { await loadVoices(); updateVoiceDesc(); }
+      else alert('删除失败');
+    };
+    box.appendChild(d);
+  });
+}
+function updateVoiceDesc() {
+  const v = voiceCatalog.find(x => x.id === $('cfgVoice').value);
+  $('voiceDesc').textContent = v ? (v.desc || '') : '';
+  renderCustomVoices();
+}
+function fmtSigned(n, unit) { return (n >= 0 ? '+' : '') + n + unit; }
+function syncVoiceLabels() {
+  $('rateVal').textContent = fmtSigned(+$('cfgRate').value, '%');
+  $('pitchVal').textContent = fmtSigned(+$('cfgPitch').value, 'Hz');
+}
+$('cfgVoice').onchange = updateVoiceDesc;
+$('cfgRate').oninput = syncVoiceLabels;
+$('cfgPitch').oninput = syncVoiceLabels;
+$('btnVoicePreview').onclick = async () => {
+  const btn = $('btnVoicePreview');
+  if (previewAudio) { previewAudio.pause(); previewAudio = null; }
+  const isCustom = $('cfgVoice').value.startsWith('custom:');
+  btn.disabled = true; btn.textContent = isCustom ? '克隆合成中…' : '合成中…';
+  try {
+    const r = await fetch('/api/tts/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voice: $('cfgVoice').value, rate: fmtSigned(+$('cfgRate').value, '%'), pitch: fmtSigned(+($('cfgPitch').value || 0), 'Hz') }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || ('试听失败 ' + r.status)); }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    previewAudio = new Audio(url);
+    previewAudio.onended = () => URL.revokeObjectURL(url);
+    await previewAudio.play();
+  } catch (err) { alert(err.message); }
+  btn.disabled = false; btn.textContent = '▶ 试听';
+};
+$('btnVoiceUpload').onclick = async () => {
+  const file = $('voiceFile').files[0];
+  const status = $('voiceUploadStatus');
+  if (!file) { alert('先选一个音频文件'); return; }
+  if (file.size > 30 * 1024 * 1024) { alert('音频太大了，请控制在 30MB 以内'); return; }
+  const btn = $('btnVoiceUpload');
+  btn.disabled = true; btn.textContent = '处理中…';
+  status.textContent = '正在上传音频…';
+  try {
+    const audio = await new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onload = () => resolve(rd.result);
+      rd.onerror = () => reject(new Error('读取文件失败'));
+      rd.readAsDataURL(file);
+    });
+    status.textContent = $('voicePromptText').value.trim() ? '正在转码并生成克隆声音…' : '正在转码并识别参考音频文字（首次需下载识别模型，可能要 1~2 分钟）…';
+    const r = await fetch('/api/voices/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ audio, name: $('voiceName').value.trim(), promptText: $('voicePromptText').value.trim() }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('上传失败 ' + r.status));
+    await loadVoices();
+    $('cfgVoice').value = d.voice.id;
+    updateVoiceDesc();
+    $('voiceFile').value = ''; $('voiceName').value = ''; $('voicePromptText').value = '';
+    status.textContent = d.asrError
+      ? '已生成「' + d.voice.name + '」，但自动识别文字失败（' + d.asrError.slice(0, 60) + '），建议重新上传并手动填写参考文字。点「试听」试试效果。'
+      : '已生成「' + d.voice.name + '」（' + (d.voice.duration || '?') + ' 秒，参考文字：' + (d.voice.promptText || '无') + '）。点「试听」听听效果，记得点「保存」。';
+  } catch (err) {
+    status.textContent = '失败：' + err.message;
+  }
+  btn.disabled = false; btn.textContent = '上传并生成克隆声音';
+};
+/* ---------- 日程设定 ---------- */
+function schedRowHTML(e = {}) {
+  return `<div class="sched-row">
+    <input type="time" class="sc-from" value="${esc(e.from || '')}">
+    <span class="sc-sep">→</span>
+    <input type="time" class="sc-to" value="${esc(e.to || '')}">
+    <input type="text" class="sc-text" value="${esc(e.text || '')}" placeholder="她此刻在做什么" maxlength="120">
+    <button type="button" class="sc-del ghost small" title="删除这条">✕</button>
+  </div>`;
+}
+function bindSchedDel() {
+  document.querySelectorAll('#schedList .sc-del').forEach(b => { b.onclick = () => b.closest('.sched-row').remove(); });
+}
+function renderSchedule(list) {
+  const box = $('schedList');
+  const arr = Array.isArray(list) ? list : [];
+  box.innerHTML = arr.map(schedRowHTML).join('') || '<p class="hint">（还没有日程条目，点「＋ 加一条」或「填入通用模板」）</p>';
+  bindSchedDel();
+}
+function collectSchedule() {
+  return [...document.querySelectorAll('#schedList .sched-row')].map(r => ({
+    from: r.querySelector('.sc-from').value,
+    to: r.querySelector('.sc-to').value,
+    text: r.querySelector('.sc-text').value.trim(),
+  })).filter(e => e.from && e.to && e.text);
+}
+$('btnSchedAdd').onclick = () => {
+  const box = $('schedList');
+  const rows = [...box.querySelectorAll('.sched-row')];
+  if (!rows.length) box.innerHTML = '';
+  let from = '09:00', to = '12:00';
+  if (rows.length) {
+    const lastTo = rows[rows.length - 1].querySelector('.sc-to').value || '12:00';
+    const [h, m] = lastTo.split(':').map(Number);
+    from = lastTo;
+    const nh = (h + 2) % 24;
+    to = String(nh).padStart(2, '0') + ':' + String(m || 0).padStart(2, '0');
+  }
+  box.insertAdjacentHTML('beforeend', schedRowHTML({ from, to, text: '' }));
+  bindSchedDel();
+  const last = box.lastElementChild;
+  if (last) last.querySelector('.sc-text').focus();
+};
+$('btnSchedTemplate').onclick = () => {
+  renderSchedule(S.scheduleTemplate || []);
+};
+$('btnSettings').onclick = async () => {
+  const st = S;
+  if (!voiceCatalog.length) await loadVoices();
+  $('cfgEndpoint').value = st.endpoint || 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+  $('cfgKey').value = '';
+  $('cfgModel').value = st.model || 'qwen-plus';
+  $('cfgContext').value = st.contextCount || 16;
+  $('cfgIntimacy').checked = !!st.intimacyMode;
+  const ca = st.chatAffection || {};
+  $('cfgChatAff').checked = ca.enabled !== false;
+  $('cfgChatAffStep').value = ca.step || 1;
+  $('cfgChatAffCap').value = ca.dailyCap === undefined ? 20 : ca.dailyCap;
+  $('cfgProactive').checked = st.proactive.enabled;
+  $('cfgMorning').value = st.proactive.morningHour;
+  $('cfgNight').value = st.proactive.nightHour;
+  $('cfgSilent').value = st.proactive.silentHours;
+  $('cfgName').value = st.character.name;
+  $('cfgNick').value = st.character.nickname;
+  $('cfgPersona').value = st.character.persona;
+  $('cfgPersonality').value = st.character.personality || '';
+  $('cfgScenario').value = st.character.scenario || '';
+  $('cfgSpeech').value = st.character.speechStyle || '';
+  $('cfgExamples').value = st.character.examples || '';
+  renderSchedule(st.schedule || []);
+  $('schedNow').textContent = st.activity ? '当前时段她正在：' + st.activity : '';
+  $('cfgAccessPw').value = '';
+  $('cfgAccessPw').placeholder = st.hasPassword ? '已设置（留空保持不变）' : '未设置';
+  $('accessPwHint').textContent = st.hasPassword ? '已启用访问密码：打开网页需要先输入密码（手机 App 里输入一次后会记住）。' : '设置后打开网页需要先输入密码（手机 App 里输入一次后会记住）。';
+  const tts = st.tts || {};
+  if (tts.voice) $('cfgVoice').value = tts.voice;
+  $('cfgRate').value = parseInt(String(tts.rate || '+8%').replace('%', '')) || 0;
+  $('cfgPitch').value = parseInt(String(tts.pitch || '+0Hz').replace('Hz', '')) || 0;
+  syncVoiceLabels(); updateVoiceDesc();
+  $('llmTestResult').textContent = '';
+  $('dlgSettings').showModal();
+};
+$('btnLlmTest').onclick = async () => {
+  const btn = $('btnLlmTest');
+  const out = $('llmTestResult');
+  btn.disabled = true; btn.textContent = '测试中…';
+  out.style.color = 'var(--muted)'; out.textContent = '正在连接模型接口…';
+  try {
+    const r = await fetch('/api/llm/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: $('cfgEndpoint').value.trim(), key: $('cfgKey').value.trim(), model: $('cfgModel').value.trim() }) });
+    const j = await r.json();
+    if (j.ok) {
+      out.style.color = '#2e7d32';
+      out.textContent = `✅ 连接成功（${j.latency} ms）` + (j.reply ? `，模型回复：${j.reply}` : '') + (j.noKey ? '（未填 Key，免 Key 接口可直接用）' : '');
+    } else {
+      out.style.color = '#c0392b';
+      out.textContent = '❌ ' + (j.error || '连接失败');
+    }
+  } catch (err) {
+    out.style.color = '#c0392b';
+    out.textContent = '❌ 测试失败：' + err.message;
+  }
+  btn.disabled = false; btn.textContent = '🔌 测试连接';
+};
+$('cfgCancel').onclick = () => $('dlgSettings').close();
+$('cfgSave').onclick = async () => {
+  const payload = {
+    character: {
+      name: $('cfgName').value, nickname: $('cfgNick').value, persona: $('cfgPersona').value,
+      personality: $('cfgPersonality').value, scenario: $('cfgScenario').value,
+      speechStyle: $('cfgSpeech').value, examples: $('cfgExamples').value,
+      schedule: collectSchedule(),
+    },
+    proactive: { enabled: $('cfgProactive').checked, morningHour: +$('cfgMorning').value, nightHour: +$('cfgNight').value, silentHours: +$('cfgSilent').value },
+    tts: { voice: $('cfgVoice').value, rate: fmtSigned(+$('cfgRate').value, '%'), pitch: fmtSigned(+($('cfgPitch').value || 0), 'Hz') },
+    contextCount: Math.max(2, Math.min(100, parseInt($('cfgContext').value) || 16)),
+    intimacyMode: $('cfgIntimacy').checked,
+    chatAffection: { enabled: $('cfgChatAff').checked, step: Math.max(1, Math.min(5, parseInt($('cfgChatAffStep').value) || 1)), dailyCap: Math.max(0, Math.min(100, parseInt($('cfgChatAffCap').value) || 0)) },
+  };
+  const key = $('cfgKey').value.trim();
+  const endpoint = $('cfgEndpoint').value.trim() || 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+  if (key) payload.api = { key, model: $('cfgModel').value.trim() || 'qwen-plus', endpoint };
+  else payload.api = { key: '', model: $('cfgModel').value.trim() || 'qwen-plus', endpoint };
+  const newPw = $('cfgAccessPw').value.trim();
+  if (newPw) payload.accessPassword = newPw;
+  await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  $('dlgSettings').close();
+  await refreshState(); renderAll();
+};
+$('btnClearAccessPw').onclick = async () => {
+  if (!confirm('清除访问密码？清除后任何知道网址的人都能直接打开。')) return;
+  await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accessPassword: '' }) });
+  $('cfgAccessPw').value = '';
+  $('cfgAccessPw').placeholder = '未设置';
+  $('accessPwHint').textContent = '访问密码已清除。';
+  await refreshState();
+};
+
+/* ---------- 角色书（世界书） ---------- */
+function wbEntryHTML(e = {}) {
+  const keys = Array.isArray(e.keys) ? e.keys.join('，') : '';
+  const sec = Array.isArray(e.secondaryKeys) ? e.secondaryKeys.join('，') : '';
+  return `<div class="wb-entry">
+    <div class="wb-head">
+      <input type="text" class="wb-comment" placeholder="备注 / 标题（可选）" value="${esc(e.comment || '')}" maxlength="60">
+      <label class="chk"><input type="checkbox" class="wb-enabled"${e.enabled === false ? '' : ' checked'}> 启用</label>
+      <label class="chk"><input type="checkbox" class="wb-constant"${e.constant ? ' checked' : ''}> 常驻</label>
+      <button type="button" class="wb-del ghost small">删除</button>
+    </div>
+    <div class="wb-grid">
+      <label>关键词（逗号分隔，任一命中即触发）<input type="text" class="wb-keys" value="${esc(keys)}" placeholder="例如：咖啡，店里，豆子"></label>
+      <label>次要关键词（可选，需同时命中其一）<input type="text" class="wb-sec" value="${esc(sec)}" placeholder="例如：豆子"></label>
+    </div>
+    <label>注入内容<textarea class="wb-text" rows="2" placeholder="关键词命中时才会塞给模型的一段设定">${esc(e.text || '')}</textarea></label>
+    <div class="wb-opts">
+      <label class="inline">优先级 <input type="number" class="wb-pri" min="1" max="9" value="${e.priority || 6}"></label>
+      <label class="inline">顺序 <input type="number" class="wb-order" min="-1000" max="1000" value="${e.order === undefined ? 100 : e.order}"></label>
+      <label class="inline">扫描深度 <input type="number" class="wb-depth" min="0" max="20" value="${e.depth === undefined ? 2 : e.depth}"></label>
+      <label class="inline">位置 <select class="wb-pos"><option value="after"${e.position === 'before' ? '' : ' selected'}>人设之后</option><option value="before"${e.position === 'before' ? ' selected' : ''}>人设之前</option></select></label>
+      <label class="chk"><input type="checkbox" class="wb-cs"${e.caseSensitive ? ' checked' : ''}> 区分大小写</label>
+    </div>
+  </div>`;
+}
+function bindWbDel() {
+  document.querySelectorAll('#wbList .wb-del').forEach(btn => { btn.onclick = () => btn.closest('.wb-entry').remove(); });
+}
+function renderBook(book) {
+  $('wbName').value = book.name || '世界书';
+  const list = book.entries || [];
+  $('wbList').innerHTML = list.map(wbEntryHTML).join('') || '<p class="hint">（空角色书：点「＋ 加一条」写第一条设定，关键词出现在对话里时才会注入）</p>';
+  bindWbDel();
+}
+function collectBook() {
+  const entries = [...document.querySelectorAll('#wbList .wb-entry')].map(el => ({
+    comment: el.querySelector('.wb-comment').value.trim(),
+    enabled: el.querySelector('.wb-enabled').checked,
+    constant: el.querySelector('.wb-constant').checked,
+    keys: el.querySelector('.wb-keys').value.split(/[,，、]/).map(s => s.trim()).filter(Boolean),
+    secondaryKeys: el.querySelector('.wb-sec').value.split(/[,，、]/).map(s => s.trim()).filter(Boolean),
+    text: el.querySelector('.wb-text').value.trim(),
+    priority: Math.max(1, Math.min(9, parseInt(el.querySelector('.wb-pri').value) || 6)),
+    order: parseInt(el.querySelector('.wb-order').value) || 0,
+    depth: Math.max(0, Math.min(20, parseInt(el.querySelector('.wb-depth').value) || 0)),
+    position: el.querySelector('.wb-pos').value === 'before' ? 'before' : 'after',
+    caseSensitive: el.querySelector('.wb-cs').checked,
+  })).filter(e => e.text && (e.keys.length || e.constant));
+  return { name: $('wbName').value.trim() || '世界书', entries };
+}
+async function openBook() {
+  $('wbMsg').textContent = '';
+  try {
+    const r = await fetch('/api/worldbook');
+    renderBook(await r.json());
+  } catch (e) { $('wbMsg').textContent = '读取失败：' + e.message; }
+  $('dlgBook').showModal();
+}
+$('btnOpenBook').onclick = openBook;
+$('wbClose').onclick = () => $('dlgBook').close();
+$('btnWbAdd').onclick = () => {
+  const box = $('wbList');
+  if (!box.querySelector('.wb-entry')) box.innerHTML = '';
+  box.insertAdjacentHTML('beforeend', wbEntryHTML({}));
+  bindWbDel();
+  const last = box.lastElementChild;
+  if (last) last.querySelector('.wb-keys').focus();
+};
+$('btnWbSave').onclick = async () => {
+  try {
+    const r = await fetch('/api/worldbook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(collectBook()) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || '保存失败');
+    renderBook(j.worldbook);
+    $('wbMsg').textContent = '已保存 ' + j.worldbook.entries.length + ' 条';
+  } catch (e) { $('wbMsg').textContent = '保存失败：' + e.message; }
+};
+$('btnWbImport').onclick = () => $('wbImportFile').click();
+$('wbImportFile').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const doc = JSON.parse(await f.text());
+    const r = await fetch('/api/worldbook/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc, mode: 'merge' }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || '导入失败');
+    renderBook(j.worldbook);
+    $('wbMsg').textContent = '已导入并合并，共 ' + j.worldbook.entries.length + ' 条';
+  } catch (err) { $('wbMsg').textContent = '导入失败：' + err.message; }
+  e.target.value = '';
+};
+$('btnWbExport').onclick = async () => {
+  try {
+    const r = await fetch('/api/worldbook/export?format=st');
+    const j = await r.json();
+    const blob = new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (j.name || 'worldbook') + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    $('wbMsg').textContent = '已导出（酒馆 World Info 格式，可直接导入 SillyTavern）';
+  } catch (e) { $('wbMsg').textContent = '导出失败：' + e.message; }
+};
+
+/* ---------- 角色卡 ---------- */
+const CARD_SELF_KEYS = ['陌生人', '日常', '只两人时', '生气时'];
+const CARD_ADDR_KEYS = ['0-25', '25-45', '45-65', '65-85', '85-100'];
+function renderCard(c) {
+  $('cardSelf').innerHTML = CARD_SELF_KEYS.map(k => `<div><label>${k}</label><input type="text" id="sc_${k}" value="${esc((c.selfCall || {})[k] || '')}"></div>`).join('');
+  $('cardAddr').innerHTML = CARD_ADDR_KEYS.map(k => `<div><label>好感 ${k}</label><input type="text" id="ad_${k}" value="${esc((c.address || {})[k] || '')}"></div>`).join('');
+  $('c_catch').value = (c.catchphrase || []).join('\n');
+  $('c_gest').value = (c.gestures || []).join('\n');
+  $('c_never').value = (c.neverSay || []).join('\n');
+  $('c_care').value = c.careStyle || '';
+  $('c_line').value = c.bottomLine || '';
+  $('c_inti').value = c.intimate || '';
+}
+function collectCard() {
+  const selfCall = {}, address = {};
+  CARD_SELF_KEYS.forEach(k => { selfCall[k] = $('sc_' + k).value.trim(); });
+  CARD_ADDR_KEYS.forEach(k => { address[k] = $('ad_' + k).value.trim(); });
+  const lines = id => $(id).value.split('\n').map(s => s.trim()).filter(Boolean);
+  return {
+    selfCall, address, catchphrase: lines('c_catch'), gestures: lines('c_gest'), neverSay: lines('c_never'),
+    careStyle: $('c_care').value.trim(), bottomLine: $('c_line').value.trim(), intimate: $('c_inti').value.trim(),
+  };
+}
+async function openCard() {
+  $('cardMsg').textContent = '';
+  try {
+    const r = await fetch('/api/card');
+    renderCard(await r.json());
+  } catch (e) { $('cardMsg').textContent = '读取失败：' + e.message; }
+  $('dlgCard').showModal();
+}
+$('btnOpenCard').onclick = openCard;
+$('cardClose').onclick = () => $('dlgCard').close();
+$('btnCardSave').onclick = async () => {
+  try {
+    const r = await fetch('/api/card', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(collectCard()) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || '保存失败');
+    renderCard(j.card);
+    $('cardMsg').textContent = '已保存';
+  } catch (e) { $('cardMsg').textContent = '保存失败：' + e.message; }
+};
+$('btnCardGen').onclick = async () => {
+  if (!confirm('会让模型按当前人设重写这张卡，覆盖现有内容。继续？')) return;
+  $('cardMsg').textContent = '生成中…';
+  try {
+    const r = await fetch('/api/enhance/card/generate', { method: 'POST' });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '生成失败');
+    renderCard(j.card);
+    $('cardMsg').textContent = '已按人设重写并保存';
+  } catch (e) { $('cardMsg').textContent = '生成失败：' + e.message; }
+};
+
+/* ---------- 存档 ---------- */
+$('btnExport').onclick = () => { window.location.href = '/api/export'; };
+$('btnImport').onclick = () => $('importFile').click();
+$('importFile').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    const r = await fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    if (!r.ok) throw new Error('导入失败');
+    alert('导入成功，页面将刷新。');
+    location.reload();
+  } catch (err) { alert('导入失败：' + err.message); }
+  e.target.value = '';
+};
+
+/* ---------- 多角色切换 ---------- */
+let avatarTargetId = '';
+function renderCharList() {
+  const box = $('charList');
+  box.innerHTML = '';
+  (S.characters || []).forEach(c => {
+    const d = document.createElement('div');
+    d.className = 'char-item' + (c.active ? ' on' : '');
+    d.innerHTML = `<div class="ci-av"><img src="${c.avatar || ''}" alt=""><button class="ci-cam" title="更换头像">📷</button></div><div class="ci-main"><b>${esc(c.name)}${c.nickname ? ' · ' + esc(c.nickname) : ''}</b><span class="sub">${c.lastText ? esc(c.lastText) : '还没有聊过'}</span></div><span class="ci-meta">${esc(c.stage)} ${c.affection}</span>${c.active ? '' : '<button class="ci-del" title="删除角色">✕</button>'}`;
+    d.onclick = async e => {
+      if (e.target.classList.contains('ci-del') || e.target.classList.contains('ci-cam')) return;
+      if (c.active) { $('dlgChars').close(); return; }
+      await fetch('/api/characters/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) });
+      location.reload();
+    };
+    const cam = d.querySelector('.ci-cam');
+    cam.onclick = e => { e.stopPropagation(); avatarTargetId = c.id; $('charAvatarFile').click(); };
+    const del = d.querySelector('.ci-del');
+    if (del) del.onclick = async e => {
+      e.stopPropagation();
+      if (!confirm(`删除角色「${c.name}」？她的聊天记录、记忆、日记都会被删除，无法恢复。`)) return;
+      const r = await fetch('/api/characters/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) });
+      const j = await r.json();
+      if (!r.ok) { alert(j.error || '删除失败'); return; }
+      await refreshState(); renderCharList();
+    };
+    box.appendChild(d);
+  });
+}
+$('charAvatarFile').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (f.type.startsWith('video/')) { alert('头像请用图片'); e.target.value = ''; return; }
+  const dataUrl = await shrink(f, 512);
+  const r = await fetch('/api/characters/avatar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: avatarTargetId, image: dataUrl }) });
+  const j = await r.json();
+  e.target.value = '';
+  if (!r.ok) { alert(j.error || '更换失败'); return; }
+  await refreshState();
+  renderCharList(); renderBrand();
+  if (avatarTargetId === S.activeId) await refreshChat();
+};
+$('brandBtn').onclick = async () => { await refreshState(); renderCharList(); $('dlgChars').showModal(); };
+$('charClose').onclick = () => $('dlgChars').close();
+let pendingNewAvatar = '';
+$('charNewBtn').onclick = () => {
+  $('dlgChars').close();
+  $('newCharName').value = ''; $('newCharNick').value = ''; $('newCharPersona').value = '';
+  $('newCharPersonality').value = ''; $('newCharScenario').value = ''; $('newCharSpeech').value = ''; $('newCharExamples').value = '';
+  pendingNewAvatar = '';
+  $('newCharAvatarPreview').innerHTML = '?';
+  $('dlgNewChar').showModal();
+  $('newCharName').focus();
+};
+$('newCharAvatarBtn').onclick = () => $('newCharAvatarFile').click();
+$('newCharAvatarFile').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (f.type.startsWith('video/')) { alert('头像请用图片'); e.target.value = ''; return; }
+  pendingNewAvatar = await shrink(f, 512);
+  $('newCharAvatarPreview').innerHTML = `<img src="${pendingNewAvatar}">`;
+  e.target.value = '';
+};
+$('newCharName').oninput = () => {
+  if (!pendingNewAvatar) $('newCharAvatarPreview').textContent = ($('newCharName').value.trim().slice(0, 1) || '?');
+};
+$('newCharCancel').onclick = () => $('dlgNewChar').close();
+$('newCharSave').onclick = async () => {
+  const name = $('newCharName').value.trim();
+  if (!name) { alert('先给她起个名字'); return; }
+  const r = await fetch('/api/characters/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    name, nickname: $('newCharNick').value.trim() || name, persona: $('newCharPersona').value.trim(),
+    personality: $('newCharPersonality').value.trim(), scenario: $('newCharScenario').value.trim(),
+    speechStyle: $('newCharSpeech').value.trim(), examples: $('newCharExamples').value.trim(),
+    avatar: pendingNewAvatar || undefined,
+  }) });
+  if (!r.ok) { alert('创建失败'); return; }
+  location.reload();
+};
+
+/* ---------- 角色卡导入 / 导出（SillyTavern Character Card V2） ---------- */
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes) { let c = 0xFFFFFFFF; for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function pngChunk(type, data) {
+  const out = new Uint8Array(12 + data.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+  return out;
+}
+function embedCardInPng(pngBytes, card) {
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+  for (let i = 0; i < 8; i++) if (pngBytes[i] !== sig[i]) throw new Error('不是 PNG 文件');
+  const dv = new DataView(pngBytes.buffer, pngBytes.byteOffset, pngBytes.byteLength);
+  const ihdrLen = dv.getUint32(8);
+  const insertAt = 8 + 4 + 4 + ihdrLen + 4;
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(card))));
+  const chunk = pngChunk('tEXt', new TextEncoder().encode('chara\0' + b64));
+  const out = new Uint8Array(pngBytes.length + chunk.length);
+  out.set(pngBytes.subarray(0, insertAt), 0);
+  out.set(chunk, insertAt);
+  out.set(pngBytes.subarray(insertAt), insertAt + chunk.length);
+  return out;
+}
+function decodeCardPayload(raw) {
+  let s = String(raw || '').replace(/^\uFEFF/, '').trim();
+  if (!s) return null;
+  if (s[0] === '{') { try { return JSON.parse(s); } catch {} }
+  try {
+    const bin = atob(s.replace(/\s+/g, ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const txt = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    return JSON.parse(txt);
+  } catch { return null; }
+}
+async function inflatePngBytes(bytes) {
+  if (typeof DecompressionStream === 'undefined') return null;
+  try {
+    const ds = new DecompressionStream('deflate');
+    const w = ds.writable.getWriter(); w.write(bytes); w.close();
+    const buf = await new Response(ds.readable).arrayBuffer();
+    return new Uint8Array(buf);
+  } catch { return null; }
+}
+async function extractCardFromPng(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let off = 8;
+  const found = {};
+  while (off + 8 <= bytes.length) {
+    const len = dv.getUint32(off);
+    const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+    const data = bytes.subarray(off + 8, off + 8 + len);
+    if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') {
+      let key = '', payload = null;
+      if (type === 'tEXt') {
+        const s = new TextDecoder('latin1').decode(data);
+        const z = s.indexOf('\0');
+        key = s.slice(0, z); payload = s.slice(z + 1);
+      } else if (type === 'iTXt') {
+        const z = data.indexOf(0);
+        key = new TextDecoder('latin1').decode(data.subarray(0, z));
+        const compFlag = data[z + 1];
+        let p = z + 3;
+        p = data.indexOf(0, p) + 1;
+        p = data.indexOf(0, p) + 1;
+        const textBytes = data.subarray(p);
+        if (compFlag === 1) { const inf = await inflatePngBytes(textBytes); payload = inf ? new TextDecoder('utf-8').decode(inf) : null; }
+        else payload = new TextDecoder('utf-8').decode(textBytes);
+      } else {
+        const z = data.indexOf(0);
+        key = new TextDecoder('latin1').decode(data.subarray(0, z));
+        const inf = await inflatePngBytes(data.subarray(z + 2));
+        payload = inf ? new TextDecoder('utf-8').decode(inf) : null;
+      }
+      if ((key === 'chara' || key === 'ccv3') && payload) {
+        const card = decodeCardPayload(payload);
+        if (card && (card.data || card.name || card.char_name)) found[key] = card;
+      }
+    }
+    off += 12 + len;
+  }
+  return found.ccv3 || found.chara || null;
+}
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$('btnExportCardJson').onclick = () => { window.location.href = '/api/characters/export?id=' + encodeURIComponent(S.activeId || '') + '&download=1'; };
+$('btnExportCardPng').onclick = async () => {
+  try {
+    const card = await (await fetch('/api/characters/export?id=' + encodeURIComponent(S.activeId || ''))).json();
+    if (!card || !card.data) throw new Error('导出数据异常');
+    const size = 512;
+    const c = document.createElement('canvas'); c.width = size; c.height = size;
+    const ctx = c.getContext('2d');
+    let drawn = false;
+    const avatarUrl = S.look.avatar || '';
+    if (avatarUrl && !isVideo(avatarUrl)) {
+      try {
+        const img = new Image();
+        await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('load')); img.src = avatarUrl; });
+        const s = Math.min(img.width, img.height);
+        ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+        drawn = true;
+      } catch {}
+    }
+    if (!drawn) {
+      const g = ctx.createLinearGradient(0, 0, size, size);
+      g.addColorStop(0, '#F3E2D5'); g.addColorStop(1, '#C8A488');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#FFFDF8'; ctx.font = 'bold 220px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText((S.character.name || '?').slice(0, 1), size / 2, size / 2 + 10);
+    }
+    const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const out = embedCardInPng(bytes, card);
+    downloadBlob(new Blob([out], { type: 'image/png' }), (card.data.name || 'character') + '.png');
+  } catch (e) { alert('导出失败：' + e.message); }
+};
+async function importCardFromFile(f) {
+  if (!f) return;
+  try {
+    let card = null, avatar = '';
+    const isPng = /\.png$/i.test(f.name) || f.type === 'image/png';
+    if (isPng) {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      card = await extractCardFromPng(buf);
+      if (!card) throw new Error('这张 PNG 里没有角色卡数据（需要酒馆导出的角色卡 PNG）');
+      avatar = await readDataURL(f);
+    } else {
+      card = JSON.parse((await f.text()).replace(/^\uFEFF/, ''));
+    }
+    const r = await fetch('/api/characters/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card, avatar }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || '导入失败');
+    alert('已导入角色：' + (j.name || '') + '\n已自动切换到新角色。');
+    location.reload();
+  } catch (err) { alert('导入失败：' + err.message); }
+}
+$('charImportBtn').onclick = () => $('charImportFile').click();
+if ($('btnImportCardSettings')) $('btnImportCardSettings').onclick = () => $('charImportFile').click();
+$('charImportFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; await importCardFromFile(f); };
+const dlgCharsEl = $('dlgChars');
+if (dlgCharsEl) {
+  dlgCharsEl.addEventListener('dragover', e => { e.preventDefault(); dlgCharsEl.classList.add('drop-hover'); });
+  dlgCharsEl.addEventListener('dragleave', () => dlgCharsEl.classList.remove('drop-hover'));
+  dlgCharsEl.addEventListener('drop', async e => {
+    e.preventDefault(); dlgCharsEl.classList.remove('drop-hover');
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) await importCardFromFile(f);
+  });
+}
+$('btnExportChat').onclick = () => { window.location.href = '/api/chat/export?format=txt'; };
+$('btnClearChat').onclick = async () => {
+  if (!confirm('清空当前角色的全部聊天记录？此操作不可恢复（记忆和日记不受影响）。')) return;
+  await fetch('/api/clear/chat', { method: 'POST' });
+  await refreshChat();
+};
+
+/* ---------- 表情包 ---------- */
+let pendingSticker = null;
+function renderPendingSticker() {
+  const bar = $('pendingStickerBar');
+  if (!bar) return;
+  if (!pendingSticker) { bar.hidden = true; bar.innerHTML = ''; return; }
+  bar.hidden = false;
+  bar.innerHTML = `<span class="ps-label">附带表情</span><img src="${pendingSticker.file}" alt="${esc(pendingSticker.name)}"><span class="ps-name">${esc(pendingSticker.name)}</span><button type="button" class="ps-del" title="取消表情">✕</button>`;
+  bar.querySelector('.ps-del').onclick = () => { pendingSticker = null; renderPendingSticker(); };
+}
+async function sendStickerOnly(s) {
+  renderPending('[表情包] ' + s.name);
+  $('photoWrap').classList.add('thinking'); $('thinkingChip').hidden = false;
+  try {
+    const r = await fetch('/api/sticker/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: s.id }) });
+    if (!r.ok) throw new Error('发送失败');
+    document.getElementById('pendingMsg')?.remove();
+    $('photoWrap').classList.remove('thinking'); $('thinkingChip').hidden = true;
+    await refreshState(); renderAffection();
+  } catch (err) {
+    document.getElementById('pendingMsg')?.remove();
+    $('photoWrap').classList.remove('thinking'); $('thinkingChip').hidden = true;
+    alert(err.message);
+  }
+}
+function renderStickers() {
+  const grid = $('stickerGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  (S.stickers || []).forEach(s => {
+    const d = document.createElement('div');
+    d.className = 'sticker-cell';
+    d.title = s.name;
+    d.innerHTML = `<img src="${s.file}" alt="${esc(s.name)}">${s.custom ? '<button class="sdel" title="删除">✕</button>' : ''}`;
+    d.onclick = async e => {
+      if (e.target.classList.contains('sdel')) return;
+      $('stickerPanel').hidden = true;
+      $('btnSticker').classList.remove('on');
+      if ($('input').value.trim()) {
+        pendingSticker = s;
+        renderPendingSticker();
+        $('input').focus();
+        return;
+      }
+      await sendStickerOnly(s);
+    };
+    const del = d.querySelector('.sdel');
+    if (del) del.onclick = async e => {
+      e.stopPropagation();
+      if (!confirm('删除这个表情包？')) return;
+      const r = await fetch('/api/stickers/del', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: s.id }) });
+      const j = await r.json();
+      if (j.stickers) { S.stickers = j.stickers; renderStickers(); }
+    };
+    grid.appendChild(d);
+  });
+  const add = document.createElement('div');
+  add.className = 'sticker-cell add';
+  add.innerHTML = '<div>＋<br>上传</div>';
+  add.onclick = () => $('stickerFile').click();
+  grid.appendChild(add);
+}
+$('btnSticker').onclick = () => {
+  const p = $('stickerPanel');
+  p.hidden = !p.hidden;
+  $('btnSticker').classList.toggle('on', !p.hidden);
+  if (!p.hidden) renderStickers();
+};
+$('btnCloseSticker').onclick = () => { $('stickerPanel').hidden = true; $('btnSticker').classList.remove('on'); };
+$('btnAddSticker').onclick = () => $('stickerFile').click();
+$('stickerFile').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const img = await shrink(f, 360);
+  const name = prompt('给这个表情包起个名字（她会知道什么时候用它）', '自定义表情');
+  if (name === null) { e.target.value = ''; return; }
+  const r = await fetch('/api/stickers/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: img, name: name.trim() || '表情' }) });
+  const j = await r.json();
+  if (j.stickers) { S.stickers = j.stickers; renderStickers(); }
+  e.target.value = '';
+};
+
+boot();
+loadDiary();

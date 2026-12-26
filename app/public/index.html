@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<title>AI 女友</title>
+<link rel="icon" href="/images/avatar.jpg">
+<link rel="stylesheet" href="/style.css?v=20261227">
+</head>
+<body>
+<header>
+  <div class="brand" id="brandBtn" title="切换角色">
+    <div class="brand-avatar" id="brandAvatar"></div>
+    <div>
+      <b id="charName">林知夏</b>
+      <span class="sub"><span id="moodLabel">心情：…</span> · <span id="daysLabel">认识第 1 天</span></span>
+    </div>
+    <span class="brand-caret">▾</span>
+  </div>
+  <div class="affection">
+    <span id="stageLabel">初识</span>
+    <div class="bar"><div class="fill" id="affFill"></div></div>
+    <span class="num" id="affNum">20</span>
+  </div>
+  <div class="ops">
+    <button id="btnLookMobile" class="mob-only" title="形象与衣橱">👗</button>
+    <button id="btnMemMobile" class="mob-only" title="记忆与日记">🧠</button>
+    <button id="btnGift" title="送她一份礼物">🎁<span class="lbl"> 礼物</span></button>
+    <button id="btnDiary" title="看她写的日记">📔<span class="lbl"> 日记</span></button>
+    <button id="btnTts" title="自动朗读她的话">🔇<span class="lbl"> 语音</span></button>
+    <button id="btnTheme" title="切换深色/浅色">🌙</button>
+    <button id="btnSettings" title="设置">⚙<span class="lbl"> 设置</span></button>
+  </div>
+</header>
+
+<main>
+  <aside class="panel look" id="lookPanel">
+    <button class="drawer-close" id="closeLook" title="关闭">✕</button>
+    <div class="photo-wrap" id="photoWrap">
+      <div class="photo-glow"></div>
+      <div class="photo-slot" id="photoSlot"></div>
+      <div class="thinking-chip" id="thinkingChip" hidden><span></span><span></span><span></span></div>
+      <div class="mood-chip" id="moodChip" hidden></div>
+      <div class="outfit-chip" id="outfitChip" hidden></div>
+    </div>
+    <div class="mob-aff" id="mobAff"></div>
+    <div class="wardrobe-head">
+      <h2>衣橱 <span class="sub" id="wardrobeCount"></span></h2>
+      <button id="btnAddOutfit" class="primary small">＋ 新衣服</button>
+    </div>
+    <div class="wardrobe" id="wardrobe"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnAvatarUp">换头像</button>
+      <button id="btnPhotoUp">换形象照</button>
+    </div>
+    <input type="file" id="imgPick" accept="image/*,video/*" hidden>
+    <input type="file" id="outfitFile" accept="image/*,video/*" hidden>
+    <p class="hint">点衣橱里的造型即可换装；按住卡片拖动可调整顺序（手机长按约半秒再拖）；悬停造型左上角 ⇄ 可更换这套造型的图片/视频，✎ 可编辑名字和说明，右上角 ✕ 移除。形象照和衣橱支持图片或视频（mp4/webm/mov，≤30MB），视频自动循环播放；头像请用图片。</p>
+  </aside>
+
+  <section class="chat">
+    <div class="mob-photo" id="mobPhotoWrap">
+      <div class="photo-glow"></div>
+      <div class="photo-slot" id="mobPhotoSlot"></div>
+      <div class="mood-chip" id="mobMoodChip" hidden></div>
+      <div class="outfit-chip" id="mobOutfitChip" hidden></div>
+    </div>
+    <div id="log"></div>
+    <div class="sticker-panel" id="stickerPanel" hidden>
+      <div class="sticker-head">
+        <b>表情包</b>
+        <span style="flex:1"></span>
+        <button type="button" id="btnAddSticker" class="small">＋ 上传表情包</button>
+        <button type="button" id="btnCloseSticker" class="small ghost">收起</button>
+      </div>
+      <div class="sticker-grid" id="stickerGrid"></div>
+      <input type="file" id="stickerFile" accept="image/*" hidden>
+    </div>
+    <div class="pending-sticker" id="pendingStickerBar" hidden></div>
+    <form id="form">
+      <textarea id="input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+      <button type="button" id="btnSticker" title="表情包">😊</button>
+      <button type="button" id="btnMic" title="语音输入" hidden>🎤</button>
+      <button type="submit" id="sendBtn">发送</button>
+    </form>
+  </section>
+
+  <aside class="panel mems" id="memPanel">
+    <button class="drawer-close" id="closeMem" title="关闭">✕</button>
+    <div class="tabs">
+      <button class="tab on" data-tab="mem">记忆</button>
+      <button class="tab" data-tab="follow">她记着的事 <span class="badge" id="followBadge" hidden></span></button>
+      <button class="tab" data-tab="diary">日记</button>
+    </div>
+    <div class="tab-body" id="tab-mem">
+      <div class="row" style="margin-bottom:10px">
+        <button id="btnRescan">重新抽取</button>
+        <button id="btnAddMem">手动加一条</button>
+      </div>
+      <div id="memList"></div>
+    </div>
+    <div class="tab-body" id="tab-follow" hidden>
+      <div class="row" style="margin-bottom:10px">
+        <button id="btnAddFollow">手动记一件事</button>
+      </div>
+      <div id="followList"></div>
+    </div>
+    <div class="tab-body" id="tab-diary" hidden>
+      <div class="row" style="margin-bottom:10px">
+        <button id="btnWriteDiary">根据聊天写一篇日记</button>
+      </div>
+      <div id="diaryList"></div>
+    </div>
+  </aside>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+</main>
+
+<!-- 设置 -->
+<dialog id="dlgSettings">
+  <form method="dialog" class="dlg">
+    <h2>设置</h2>
+    <div class="dlg-grid">
+      <div class="col">
+        <h3>大模型（OpenAI 兼容：通义 / GLM / DeepSeek）</h3>
+        <label>接口地址 <input id="cfgEndpoint" placeholder="https://open.bigmodel.cn/api/paas/v4"></label>
+        <label>API Key <input id="cfgKey" type="password" placeholder="sk-… 或 智谱的 key"></label>
+        <label>模型名 <input id="cfgModel" placeholder="qwen-plus / glm-4-flash / deepseek-chat"></label>
+        <label>上下文读取量（每次带给模型的最近对话条数）
+          <input id="cfgContext" type="number" min="2" max="100" step="1" placeholder="16">
+        </label>
+        <div class="row" style="align-items:center;margin:2px 0 6px">
+          <button type="button" id="btnLlmTest" class="small">🔌 测试连接</button>
+          <span class="sub" id="llmTestResult" style="font-size:12px"></span>
+        </div>
+        <p class="hint">常用地址：智谱GLM https://open.bigmodel.cn/api/paas/v4 ｜ 通义 https://dashscope.aliyuncs.com/compatible-mode/v1 ｜ DeepSeek https://api.deepseek.com/v1。留空 Key 且用默认地址则用本地内置回复；本地/免 Key 接口可只填接口地址和模型名。上下文读取量越大越记得住前文，但更慢、更费 token，默认 16 条（2~100）。</p>
+        <h3>亲密模式</h3>
+        <label class="chk"><input id="cfgIntimacy" type="checkbox"> 开启（成人向：亲密话题更主动直白，不回避）</label>
+        <p class="hint">仅对成年角色生效。开启后她在亲密对话里会更主动、更直白，平时也会更放松地表达喜欢；关闭则保持克制风格。</p>
+        <h3>好感度</h3>
+        <label class="chk"><input id="cfgChatAff" type="checkbox"> 每次聊天自动增加好感度（模型没给加分时兜底）</label>
+        <div class="row">
+          <label class="inline">每次 + <input id="cfgChatAffStep" type="number" min="1" max="5"></label>
+          <label class="inline">每天上限 <input id="cfgChatAffCap" type="number" min="0" max="100">（0 = 不限）</label>
+        </div>
+        <p class="hint">开启后每聊一轮至少加一点好感；模型判定为冒犯（负分）时不加。达到每日上限后当天不再自动增加，送礼物和模型加分不受影响。</p>
+        <h3>主动消息</h3>
+        <label class="chk"><input id="cfgProactive" type="checkbox"> 开启（早安 / 晚安 / 跟进 / 长时间没聊主动找你）</label>
+        <div class="row">
+          <label class="inline">早安 <input id="cfgMorning" type="number" min="0" max="23"></label>
+          <label class="inline">晚安 <input id="cfgNight" type="number" min="0" max="23"></label>
+          <label class="inline">沉默提醒(时) <input id="cfgSilent" type="number" min="1" max="72"></label>
+        </div>
+        <h3>存档</h3>
+        <div class="row">
+          <button type="button" id="btnExport">导出存档</button>
+          <button type="button" id="btnImport">导入存档</button>
+          <input type="file" id="importFile" accept="application/json" hidden>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button type="button" id="btnExportChat" class="small">导出聊天记录（TXT）</button>
+          <button type="button" id="btnClearChat" class="small">清空聊天记录</button>
+        </div>
+        <p class="hint">存档包含对话、记忆、好感度、衣橱、日记等（不含 API Key）。</p>
+        <div class="row" style="margin-top:8px">
+          <label class="grow">访问密码（远程访问用，留空=不修改）<input id="cfgAccessPw" type="password" autocomplete="new-password" placeholder="未设置"></label>
+          <button type="button" id="btnClearAccessPw" class="small ghost">清除密码</button>
+        </div>
+        <p class="hint" id="accessPwHint">设置后打开网页需要先输入密码（手机 App 里输入一次后会记住）。</p>
+        <h3>外观</h3>
+        <div class="row">
+          <button type="button" id="btnThemeInSettings">🌙 切换深色 / 浅色</button>
+        </div>
+      </div>
+      <div class="col">
+        <h3>她的声音（免费语音引擎）</h3>
+        <label>音色
+          <select id="cfgVoice"></select>
+        </label>
+        <p class="hint" id="voiceDesc" style="margin:-4px 0 10px"></p>
+        <div class="voice-tune">
+          <label class="inline">语速 <input id="cfgRate" type="range" min="-20" max="30" step="2" value="8"><span id="rateVal" class="sub">+8%</span></label>
+          <label class="inline">音调 <input id="cfgPitch" type="range" min="-12" max="12" step="1" value="0"><span id="pitchVal" class="sub">+0Hz</span></label>
+          <button type="button" id="btnVoicePreview" class="small">▶ 试听</button>
+        </div>
+        <p class="hint">Edge 神经语音有 14 种中文音色（含方言、港台、男声），另有百度、谷歌两个免费引擎兜底。语速/音调对百度、谷歌引擎不生效。</p>
+        <h3>自定义声音（上传音频克隆）</h3>
+        <div id="customVoiceList" class="cv-list"></div>
+        <label>声音名字 <input id="voiceName" type="text" placeholder="例如：我的声音 / 她的原声" maxlength="20"></label>
+        <label>参考音频（3~10 秒清晰人声，mp3 / wav / m4a / ogg，≤30MB）
+          <input type="file" id="voiceFile" accept="audio/*,video/mp4,video/webm">
+        </label>
+        <label>参考文字（可选，留空自动语音识别）
+          <input id="voicePromptText" type="text" placeholder="音频里说的话，留空自动识别" maxlength="200">
+        </label>
+        <div class="row">
+          <button type="button" id="btnVoiceUpload" class="small">上传并生成克隆声音</button>
+        </div>
+        <p class="hint" id="voiceUploadStatus">上传一段清晰人声，本机 GPT-SoVITS 引擎会克隆这个声音来说所有台词（首次使用需启动引擎，约 30~60 秒）。</p>
+        <h3>角色定制</h3>
+        <div class="row">
+          <label class="grow">名字 <input id="cfgName"></label>
+          <label class="grow">昵称 <input id="cfgNick"></label>
+        </div>
+        <label>人设（身份、性格、说话风格、背景故事，可自由改写）<textarea id="cfgPersona" rows="10"></textarea></label>
+        <label>性格（几个关键词或一两句，例如：外冷内热、嘴硬心软、有主见）<textarea id="cfgPersonality" rows="2" maxlength="1000"></textarea></label>
+        <label>场景与背景（你们的关系、常待的地方、当前处境）<textarea id="cfgScenario" rows="2" maxlength="1000"></textarea></label>
+        <label>说话风格（句子长短、口头禅、语气、称呼习惯）<textarea id="cfgSpeech" rows="2" maxlength="1000"></textarea></label>
+        <label>对话示例（学语气用，一行一句；可用 {{user}} 和 {{char}} 占位）<textarea id="cfgExamples" rows="4" maxlength="4000" placeholder="对方：今天好累啊&#10;她：那就别硬撑了，过来坐会儿。"></textarea></label>
+        <div class="row" style="margin:2px 0 6px">
+          <button type="button" id="btnOpenBook" class="small">📖 角色书（世界书）</button>
+          <button type="button" id="btnOpenCard" class="small">🎭 角色卡（说话方式）</button>
+        </div>
+        <div class="row" style="margin:2px 0 6px">
+          <button type="button" id="btnExportCardJson" class="small">⬇ 导出角色卡（JSON）</button>
+          <button type="button" id="btnExportCardPng" class="small">⬇ 导出角色卡（PNG·酒馆可导入）</button>
+          <button type="button" id="btnImportCardSettings" class="small">📥 导入酒馆角色卡</button>
+        </div>
+        <p class="hint">角色书：关键词出现在最近对话里才注入的设定条目，参考酒馆 World Info（常驻、次要关键词、顺序、扫描深度、导入导出）。角色卡：把「她怎么说话」拆成自称、称呼、口头禅、小动作、底线等可执行字段。导入酒馆角色卡：选酒馆导出的 PNG 或 JSON 角色卡，会新建一个角色并自动切换过去（人设、开场白、对话示例、角色书都会带过来）。</p>
+        <h3>日程设定（她现在在做什么）</h3>
+        <p class="hint" style="margin:0 0 6px">按时间段写她此刻在做什么，会注入到提示词的「你此刻…」里；跨午夜的时间段（如 23:00 → 02:00）也支持。留空则用默认日程。</p>
+        <div id="schedList" class="sched-list"></div>
+        <div class="row" style="margin:2px 0 6px">
+          <button type="button" id="btnSchedAdd" class="small">＋ 加一条</button>
+          <button type="button" id="btnSchedTemplate" class="small ghost">填入通用模板</button>
+        </div>
+        <p class="hint" id="schedNow"></p>
+      </div>
+    </div>
+    <div class="dlg-ops">
+      <button value="cancel" type="button" id="cfgCancel" class="ghost">取消</button>
+      <button value="ok" type="button" id="cfgSave" class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 角色书（世界书） -->
+<dialog id="dlgBook">
+  <form method="dialog" class="dlg">
+    <h2>角色书 · 世界书</h2>
+    <p class="hint" style="margin:0 0 10px">关键词出现在当前这句或最近几条对话里时，这条设定才会注入提示词；「常驻」条目每轮都带。参考酒馆 World Info 的条目形式。</p>
+    <div class="row" style="align-items:flex-end">
+      <label class="grow" style="max-width:280px">世界书名称 <input id="wbName" maxlength="40"></label>
+      <div class="row" style="margin-left:auto">
+        <button type="button" id="btnWbAdd" class="small">＋ 加一条</button>
+        <button type="button" id="btnWbImport" class="small">导入酒馆 JSON</button>
+        <button type="button" id="btnWbExport" class="small">导出 JSON</button>
+        <input type="file" id="wbImportFile" accept="application/json,.json" hidden>
+      </div>
+    </div>
+    <div id="wbList" class="wb-list"></div>
+    <p class="hint" id="wbMsg"></p>
+    <div class="dlg-ops">
+      <button type="button" id="wbClose" class="ghost">关闭</button>
+      <button type="button" id="btnWbSave" class="primary">保存角色书</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 角色卡 -->
+<dialog id="dlgCard">
+  <form method="dialog" class="dlg">
+    <h2>角色卡 · 她怎么说话</h2>
+    <p class="hint" style="margin:0 0 10px">把「她怎么说话」拆成可执行字段，留空即不输出该字段。</p>
+    <h3>自称</h3>
+    <div class="dlg-grid" id="cardSelf"></div>
+    <h3>她怎么称呼你（按好感档）</h3>
+    <div class="dlg-grid" id="cardAddr"></div>
+    <div class="dlg-grid">
+      <div class="col">
+        <label>口头禅 / 语气词（一行一条）<textarea id="c_catch" rows="3"></textarea></label>
+        <label>小动作与习惯反应（一行一条）<textarea id="c_gest" rows="3"></textarea></label>
+        <label>绝不会说的腔调（一行一条）<textarea id="c_never" rows="3"></textarea></label>
+      </div>
+      <div class="col">
+        <label>表达关心的方式<textarea id="c_care" rows="2"></textarea></label>
+        <label>底线禁忌<textarea id="c_line" rows="2"></textarea></label>
+        <label>亲密场景用语基准（开亲密模式才用）<textarea id="c_inti" rows="2"></textarea></label>
+      </div>
+    </div>
+    <p class="hint" id="cardMsg"></p>
+    <div class="dlg-ops">
+      <button type="button" id="btnCardGen" class="ghost">让模型按人设重写一张</button>
+      <button type="button" id="cardClose" class="ghost">关闭</button>
+      <button type="button" id="btnCardSave" class="primary">保存角色卡</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 新衣服 -->
+<dialog id="dlgOutfit">
+  <form method="dialog" class="dlg">
+    <h2 id="outfitTitle">放进衣橱</h2>
+    <div class="outfit-form">
+      <div class="outfit-preview" id="outfitPreview"></div>
+      <div class="outfit-fields">
+        <label>造型名字 <input id="outfitLabel" placeholder="例如：圣诞红裙" maxlength="20"></label>
+        <label>一句话描述（她会按这个描述谈论自己的穿着）<textarea id="outfitDesc" rows="3" placeholder="例如：酒红色羊毛裙配白领子，头发别了一颗小红莓发夹" maxlength="120"></textarea></label>
+        <p class="hint">支持图片或视频（mp4/webm/mov，≤30MB）。竖版 3:4 效果最好；视频会作为动态造型循环播放。</p>
+      </div>
+    </div>
+    <div class="dlg-ops">
+      <button type="button" id="outfitCancel" class="ghost">取消</button>
+      <button type="button" id="outfitSave" class="primary">挂进衣橱并换上</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 礼物 -->
+<dialog id="dlgGift">
+  <form method="dialog" class="dlg">
+    <h2>送她一份礼物</h2>
+    <p class="hint" style="margin-bottom:12px">每种礼物每天送一次。她会用自己的方式收下。</p>
+    <div class="gift-grid" id="giftGrid"></div>
+    <div class="dlg-ops">
+      <button type="button" id="giftClose" class="ghost">关闭</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 日记 -->
+<dialog id="dlgDiary">
+  <form method="dialog" class="dlg">
+    <h2>她的日记</h2>
+    <div id="diaryModalList" class="diary-list"></div>
+    <div class="dlg-ops">
+      <button type="button" id="diaryWriteBtn" class="primary">根据聊天写一篇日记</button>
+      <button type="button" id="diaryClose" class="ghost">关闭</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 角色切换 -->
+<dialog id="dlgChars">
+  <form method="dialog" class="dlg">
+    <h2>我的角色</h2>
+    <div id="charList" class="char-list"></div>
+    <input type="file" id="charAvatarFile" accept="image/*" hidden>
+    <input type="file" id="charImportFile" accept=".json,.png,application/json,image/png" hidden>
+    <p class="hint" style="margin:2px 0 8px">支持酒馆（SillyTavern）导出的角色卡 PNG（内嵌 chara / ccv3 数据）和 JSON 角色卡（V1 / V2 / V3），也可以把文件直接拖到这里。导入后会自动带上人设、开场白、对话示例和角色书（世界书）。</p>
+    <div class="dlg-ops">
+      <button type="button" id="charImportBtn" class="ghost">📥 导入酒馆角色卡（PNG / JSON）</button>
+      <button type="button" id="charNewBtn" class="primary">＋ 新建角色</button>
+      <button type="button" id="charClose" class="ghost">关闭</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 新建角色 -->
+<dialog id="dlgNewChar">
+  <form method="dialog" class="dlg">
+    <h2>新建角色</h2>
+    <div class="newchar-form">
+      <div class="newchar-avatar-row">
+        <div class="newchar-avatar" id="newCharAvatarPreview">?</div>
+        <div>
+          <button type="button" id="newCharAvatarBtn" class="small">选择头像（可选）</button>
+          <p class="hint">不选的话会用名字首字生成占位头像，创建后随时可换。</p>
+        </div>
+        <input type="file" id="newCharAvatarFile" accept="image/*" hidden>
+      </div>
+      <label>名字 <input id="newCharName" placeholder="例如：苏晚" maxlength="20"></label>
+      <label>昵称 <input id="newCharNick" placeholder="例如：晚晚" maxlength="20"></label>
+      <label>人设（身份、性格、说话风格、背景故事）<textarea id="newCharPersona" rows="8" placeholder="例如：你是「苏晚」，24岁，独立书店店员，安静但毒舌，喜欢在雨天读诗……"></textarea></label>
+      <details class="more">
+        <summary>更多设定（可选：性格 / 场景 / 说话风格 / 对话示例）</summary>
+        <label>性格 <textarea id="newCharPersonality" rows="2" maxlength="1000" placeholder="例如：安静、毒舌但心软、爱记仇也爱记好"></textarea></label>
+        <label>场景与背景 <textarea id="newCharScenario" rows="2" maxlength="1000" placeholder="例如：你们在独立书店认识，她常值晚班"></textarea></label>
+        <label>说话风格 <textarea id="newCharSpeech" rows="2" maxlength="1000" placeholder="例如：短句、爱用反问、很少用感叹号"></textarea></label>
+        <label>对话示例 <textarea id="newCharExamples" rows="3" maxlength="4000" placeholder="对方：今天好累啊&#10;她：那就别硬撑了，过来坐会儿。"></textarea></label>
+      </details>
+      <p class="hint">创建后可以在左侧上传她的形象照和衣橱造型，在设置里随时改人设、角色卡和角色书。</p>
+    </div>
+    <div class="dlg-ops">
+      <button type="button" id="newCharCancel" class="ghost">取消</button>
+      <button type="button" id="newCharSave" class="primary">创建并切换</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/app.js?v=20261227"></script>
+<script>
+(function () {
+  function check() {
+    if (typeof window.boot === 'function' || document.getElementById('log')) return;
+    try {
+      var t = JSON.parse(sessionStorage.getItem('qw.reload') || '{}');
+      var now = Date.now();
+      if (!t.at || now - t.at > 30000) t = { at: now, n: 0 };
+      if (t.n >= 4) return;
+      t.n++;
+      sessionStorage.setItem('qw.reload', JSON.stringify(t));
+    } catch (e) {}
+    location.reload();
+  }
+  setTimeout(check, 2500);
+})();
+</script>
+</body>
+</html>

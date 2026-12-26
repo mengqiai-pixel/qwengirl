@@ -1,0 +1,130 @@
+[
+  {
+    "id": "morning",
+    "name": "早安",
+    "file": "/stickers/morning.svg",
+    "tags": [
+      "早安"
+    ]
+  },
+  {
+    "id": "night",
+    "name": "晚安",
+    "file": "/stickers/night.svg",
+    "tags": [
+      "晚安"
+    ]
+  },
+  {
+    "id": "hug",
+    "name": "抱抱",
+    "file": "/stickers/hug.svg",
+    "tags": [
+      "抱抱"
+    ]
+  },
+  {
+    "id": "miss",
+    "name": "想你",
+    "file": "/stickers/miss.svg",
+    "tags": [
+      "想你"
+    ]
+  },
+  {
+    "id": "angry",
+    "name": "哼",
+    "file": "/stickers/angry.svg",
+    "tags": [
+      "哼"
+    ]
+  },
+  {
+    "id": "shy",
+    "name": "害羞",
+    "file": "/stickers/shy.svg",
+    "tags": [
+      "害羞"
+    ]
+  },
+  {
+    "id": "happy",
+    "name": "开心",
+    "file": "/stickers/happy.svg",
+    "tags": [
+      "开心"
+    ]
+  },
+  {
+    "id": "coffee",
+    "name": "来喝咖啡",
+    "file": "/stickers/coffee.svg",
+    "tags": [
+      "来喝咖啡"
+    ]
+  },
+  {
+    "id": "cheer",
+    "name": "加油",
+    "file": "/stickers/cheer.svg",
+    "tags": [
+      "加油"
+    ]
+  },
+  {
+    "id": "busy",
+    "name": "在忙",
+    "file": "/stickers/busy.svg",
+    "tags": [
+      "在忙"
+    ]
+  },
+  {
+    "id": "thanks",
+    "name": "谢谢",
+    "file": "/stickers/thanks.svg",
+    "tags": [
+      "谢谢"
+    ]
+  },
+  {
+    "id": "love",
+    "name": "喜欢你",
+    "file": "/stickers/love.svg",
+    "tags": [
+      "喜欢你"
+    ]
+  },
+  {
+    "id": "cry",
+    "name": "委屈",
+    "file": "/stickers/cry.svg",
+    "tags": [
+      "委屈"
+    ]
+  },
+  {
+    "id": "ok",
+    "name": "好",
+    "file": "/stickers/ok.svg",
+    "tags": [
+      "好"
+    ]
+  },
+  {
+    "id": "laugh",
+    "name": "哈哈",
+    "file": "/stickers/laugh.svg",
+    "tags": [
+      "哈哈"
+    ]
+  },
+  {
+    "id": "pat",
+    "name": "摸摸头",
+    "file": "/stickers/pat.svg",
+    "tags": [
+      "摸摸头"
+    ]
+  }
+]

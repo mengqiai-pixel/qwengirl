@@ -1,0 +1,13 @@
+{
+  "name": "qwengirl",
+  "version": "1.0.0",
+  "description": "林知夏 · AI女友本地程序",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}

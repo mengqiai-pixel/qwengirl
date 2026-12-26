@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>记忆与提示词控制台</title>
+<link rel="icon" href="/images/avatar.jpg">
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --text:#e6e8ee; --dim:#9aa3b2; --accent:#ff7a9c; --ok:#5ad1a5; --warn:#ffcc66; --bad:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
+  header .who{color:var(--dim);font-size:12px}
+  header a{color:var(--dim);font-size:12px;text-decoration:none;border:1px solid var(--line);padding:3px 9px;border-radius:99px}
+  header a:hover{color:var(--text);border-color:var(--accent)}
+  nav{display:flex;gap:6px;padding:10px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  nav button{background:transparent;color:var(--dim);border:1px solid transparent;padding:5px 12px;border-radius:8px;cursor:pointer;font-size:13px}
+  nav button:hover{color:var(--text)}
+  nav button.on{color:var(--text);background:var(--panel2);border-color:var(--line)}
+  main{padding:18px 20px 60px;max-width:1080px}
+  section{display:none}
+  section.on{display:block}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:13px;margin:0 0 10px;color:var(--dim);font-weight:600;letter-spacing:.5px;text-transform:uppercase}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .stat b{display:block;font-size:20px;font-weight:600}
+  .stat span{color:var(--dim);font-size:12px}
+  label{display:block;color:var(--dim);font-size:12px;margin:8px 0 4px}
+  input[type=text],input[type=number],textarea,select{width:100%;background:#101319;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px}
+  textarea{resize:vertical;min-height:70px;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;line-height:1.6}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+  .row > *{flex:1 1 180px}
+  .row .tight{flex:0 0 90px}
+  button.act{background:var(--accent);color:#1a1014;border:0;border-radius:8px;padding:8px 16px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  button.act:hover{filter:brightness(1.08)}
+  button.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 13px;font:inherit;font-size:13px;cursor:pointer}
+  button.ghost:hover{border-color:var(--accent)}
+  pre{background:#0c0f14;border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;font-size:12.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word;max-height:520px;margin:0}
+  .hit{border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:8px;background:var(--panel2)}
+  .hit .top{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:11.5px;margin-bottom:4px}
+  .tag{border-radius:99px;padding:1px 8px;font-size:11px;border:1px solid var(--line)}
+  .tag.fact{border-color:#4c8f7a;color:#7fe0be}
+  .tag.chunk{border-color:#4a5f8f;color:#9db7ff}
+  .score{margin-left:auto;color:var(--accent);font-variant-numeric:tabular-nums}
+  .kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:13px}
+  .kv dt{color:var(--dim)}
+  .kv dd{margin:0;word-break:break-all}
+  .hint{color:var(--dim);font-size:12px;margin:6px 0 0}
+  .msg{font-size:12.5px;margin-top:8px;min-height:18px}
+  .msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)} .msg.warn{color:var(--warn)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px}
+  .wb-entry{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--panel2)}
+  .wb-entry .row{align-items:flex-start}
+  .flexline{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+  .tiny{font-size:11.5px;color:var(--dim)}
+</style>
+</head>
+<body>
+<header>
+  <h1>记忆与提示词控制台</h1>
+  <span class="who" id="who">载入中…</span>
+  <span style="flex:1"></span>
+  <a href="/">← 回到聊天</a>
+  <a href="#" id="reload">刷新</a>
+</header>
+<nav>
+  <button data-tab="overview" class="on">概览</button>
+  <button data-tab="search">记忆检索</button>
+  <button data-tab="facts">事实与遗忘</button>
+  <button data-tab="book">世界书</button>
+  <button data-tab="card">角色卡</button>
+  <button data-tab="prompt">提示词预览</button>
+  <button data-tab="settings">增强设置</button>
+</nav>
+<main>
+
+<section id="tab-overview" class="on">
+  <div class="card">
+    <h2>记忆库</h2>
+    <div class="grid" id="stats"></div>
+    <p class="hint" id="statsHint"></p>
+  </div>
+  <div class="card">
+    <h2>目录</h2>
+    <dl class="kv" id="dirs"></dl>
+  </div>
+  <div class="card">
+    <h2>维护操作</h2>
+    <div class="row">
+      <button class="act" id="btnRebuild">按现有聊天重建索引</button>
+      <button class="ghost" id="btnExtract">强制抽取记忆</button>
+      <button class="ghost" id="btnVectors">补齐语义向量</button>
+    </div>
+    <p class="hint">重建只重算“聊天片段”索引，已抽取的事实保留。抽取/向量都需要模型接口可用。</p>
+    <div class="msg" id="opsMsg"></div>
+  </div>
+  <div class="card">
+    <h2>最近诊断请求</h2>
+    <table id="diagTable"><thead><tr><th>文件</th><th>时间</th><th>大小</th></tr></thead><tbody></tbody></table>
+  </div>
+</section>
+
+<section id="tab-search">
+  <div class="card">
+    <h2>检索测试（BM25 + 语义，和聊天时同一套）</h2>
+    <div class="row">
+      <input type="text" id="q" placeholder="比如：她答应的那件事 / 我的工作 / 上次吵架">
+      <div class="tight"><input type="number" id="qk" value="8" min="1" max="30"></div>
+      <button class="act" id="btnSearch" style="flex:0 0 auto">检索</button>
+    </div>
+    <div id="hits" style="margin-top:12px"></div>
+  </div>
+</section>
+
+<section id="tab-facts">
+  <div class="card">
+    <h2>已抽取的事实</h2>
+    <table id="factTable"><thead><tr><th>重要度</th><th>类别</th><th>内容</th><th>轮次</th></tr></thead><tbody></tbody></table>
+    <p class="hint">按重要度从高到低展示前 80 条；重要度低的会随时间被降级并写进遗忘记录。</p>
+  </div>
+  <div class="card">
+    <h2>遗忘记录</h2>
+    <pre id="forgetLog">（暂无）</pre>
+  </div>
+</section>
+
+<section id="tab-book">
+  <div class="card">
+    <h2>世界书（关键词命中才注入）</h2>
+    <label>名称</label>
+    <input type="text" id="wbName">
+    <div id="wbList" style="margin-top:12px"></div>
+    <div class="flexline">
+      <button class="ghost" id="btnWbAdd">+ 加一条</button>
+      <button class="ghost" id="btnWbImport">导入酒馆 JSON</button>
+      <button class="ghost" id="btnWbExport">导出酒馆 JSON</button>
+      <input type="file" id="wbImportFile" accept="application/json,.json" style="display:none">
+      <button class="act" id="btnWbSave">保存世界书</button>
+    </div>
+    <p class="hint">关键词用逗号分隔，任一命中即触发；「常驻」不看关键词每轮都带；次要关键词非空时需同时命中其一；priority 1–9 越大越优先（预算取舍），order 决定注入顺序（小的在前），depth 是往前多扫几条对话，position 选放在人设之前还是之后。</p>
+    <div class="msg" id="wbMsg"></div>
+  </div>
+</section>
+
+<section id="tab-card">
+  <div class="card">
+    <h2>角色卡：她怎么说话</h2>
+    <div class="grid" id="cardSelf"></div>
+    <label style="margin-top:12px">她怎么称呼你（按好感档）</label>
+    <div class="grid" id="cardAddr"></div>
+    <div class="row">
+      <div><label>口头禅 / 语气词（一行一条）</label><textarea id="c_catch"></textarea></div>
+      <div><label>小动作与习惯反应（一行一条）</label><textarea id="c_gest"></textarea></div>
+    </div>
+    <div class="row">
+      <div><label>绝不会说的腔调（一行一条）</label><textarea id="c_never"></textarea></div>
+      <div><label>表达关心的方式</label><textarea id="c_care" style="min-height:70px"></textarea></div>
+    </div>
+    <label>底线禁忌</label>
+    <textarea id="c_line" style="min-height:60px"></textarea>
+    <label>亲密场景用语基准（开亲密模式才用）</label>
+    <textarea id="c_inti" style="min-height:60px"></textarea>
+    <div class="flexline">
+      <button class="ghost" id="btnCardGen">让模型按人设重写一张</button>
+      <button class="act" id="btnCardSave">保存角色卡</button>
+    </div>
+    <p class="hint">留空即不输出该字段。生成功能会用小模型读人设，需要 Key 可用。</p>
+    <div class="msg" id="cardMsg"></div>
+  </div>
+</section>
+
+<section id="tab-prompt">
+  <div class="card">
+    <h2>看这一轮到底喂了什么</h2>
+    <div class="row">
+      <input type="text" id="pq" placeholder="模拟一句用户的话（留空则用上一句）">
+      <button class="act" id="btnPrompt" style="flex:0 0 auto">生成预览</button>
+    </div>
+    <div id="pblocks" style="margin-top:12px"></div>
+    <pre id="psystem" style="margin-top:12px">（还没生成）</pre>
+  </div>
+</section>
+
+<section id="tab-settings">
+  <div class="card">
+    <h2>增强配置（JSON）</h2>
+    <p class="hint">改完点保存即可生效，不用重启。enabled=false 就整体退回旧版拼接。语义检索需要 embedding 的 key 才会开启。</p>
+    <textarea id="cfgJson" style="min-height:340px"></textarea>
+    <div class="flexline"><button class="act" id="btnCfgSave">保存配置</button></div>
+    <div class="msg" id="cfgMsg"></div>
+  </div>
+</section>
+
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+let SUM = null;
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function msg(el,text,kind){const e=$(el);e.textContent=text||'';e.className='msg '+(kind||'');}
+async function api(path,opt){
+  const r = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opt||{}));
+  const t = await r.text();
+  try { return JSON.parse(t); } catch { throw new Error(t.slice(0,200)||('HTTP '+r.status)); }
+}
+function post(path,body){return api(path,{method:'POST',body:JSON.stringify(body||{})});}
+
+$$('nav button').forEach(b=>b.onclick=()=>{
+  $$('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  $$('section').forEach(s=>s.classList.toggle('on', s.id==='tab-'+b.dataset.tab));
+});
+$('#reload').onclick = e => { e.preventDefault(); loadAll(); };
+
+/* ---------------- 概览 ---------------- */
+async function loadSummary(){
+  SUM = await api('/api/enhance/summary');
+  const m = SUM.memory || {};
+  const cfg = SUM.cfg || {};
+  $('#who').textContent = '角色：' + (SUM.profile||'') + ' · 第' + (m.turn||0) + ' 轮';
+  const items = [
+    ['轮次', m.turn||0], ['片段', m.chunks||0], ['已归档', m.archived||0],
+    ['事实', m.facts||0], ['向量', m.vectors||0], ['世界书条目', (SUM.worldbook||{}).entries||0],
+  ];
+  $('#stats').innerHTML = items.map(([k,v])=>`<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('');
+  const imp = m.importance || {};
+  $('#statsHint').textContent = '事实重要度分布：' + ([5,4,3,2,1].map(i=>i+'级×'+(imp[i]||0)).join('  ')) +
+    (m.vecModel ? ('　｜　向量模型：'+m.vecModel+'（'+(m.vecDim||'?')+'维）') : '　｜　未启用语义向量，当前只走 BM25');
+  $('#dirs').innerHTML = [
+    ['数据目录', SUM.dirs||'-'],
+    ['提示词预算', (cfg.systemBudget||0)+' 字'],
+    ['历史预算', (cfg.historyBudget||0)+' 字'],
+    ['检索条数', ((cfg.memory||{}).k||0)+' 条 / '+((cfg.memory||{}).budgetChars||0)+' 字'],
+    ['抽取间隔', ((cfg.memory||{}).extractEvery||0)+' 轮'],
+    ['归档保留', ((cfg.memory||{}).archiveKeepTurns||0)+' 轮'],
+  ].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+
+  const diagRows = (SUM.diag||[]).map(d=>`<tr><td>${esc(d.name||d.file||'')}</td><td>${esc(d.at||d.mtime||'')}</td><td>${d.size!=null?Math.round(d.size/1024)+' KB':''}</td></tr>`).join('');
+  $('#diagTable tbody').innerHTML = diagRows || '<tr><td colspan="3" class="tiny">（还没有抓包）</td></tr>';
+  $('#forgetLog').textContent = (SUM.forgetLog||[]).join('\n') || '（暂无）';
+}
+
+/* ---------------- 检索 ---------------- */
+$('#btnSearch').onclick = async ()=>{
+  const q = $('#q').value.trim();
+  if(!q){ $('#hits').innerHTML=''; return; }
+  $('#hits').textContent = '检索中…';
+  try{
+    const r = await post('/api/enhance/search',{q, k:parseInt($('#qk').value)||8});
+    const hits = r.hits||[];
+    $('#hits').innerHTML = hits.length ? hits.map(h=>`<div class="hit">
+      <div class="top"><span class="tag ${h.kind==='fact'?'fact':'chunk'}">${h.kind==='fact'?'事实':'片段'}</span>
+      ${h.category?`<span class="tag">${esc(h.category)}</span>`:''}
+      ${h.importance?`<span class="tag">重要度 ${h.importance}</span>`:''}
+      ${h.turn?`<span>第 ${h.turn} 轮</span>`:''}
+      <span class="score">${(h.score||0).toFixed(3)}</span></div>
+      <div>${esc(h.text)}</div></div>`).join('') : '<p class="tiny">没有命中。</p>';
+  }catch(e){ $('#hits').innerHTML = '<p class="msg bad">'+esc(e.message)+'</p>'; }
+};
+
+/* ---------------- 事实 / 遗忘 ---------------- */
+async function loadFacts(){
+  const r = await post('/api/enhance/search',{q:'', k:1}).catch(()=>null);
+  // 直接用 summary 里没有的明细：走一次空检索拿不到，改用事实接口
+  const f = await api('/api/enhance/facts').catch(()=>null);
+  const rows = (f && f.facts) || [];
+  $('#factTable tbody').innerHTML = rows.length ? rows.map(x=>`<tr><td>${'★'.repeat(x.importance||3)}</td><td>${esc(x.category||'')}</td><td>${esc(x.text)}</td><td>${x.turn||''}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="tiny">（还没有抽取出事实，多聊几轮或点“强制抽取”）</td></tr>';
+}
+
+/* ---------------- 世界书 ---------------- */
+function wbEntryHTML(e,i){
+  const keys = (e.keys||[]).join('，');
+  const sec = (e.secondaryKeys||[]).join('，');
+  return `<div class="wb-entry" data-i="${i}">
+    <div class="row">
+      <div style="flex:2 1 200px"><label>备注 / 标题</label><input type="text" class="wb-comment" value="${esc(e.comment||'')}" maxlength="60"></div>
+      <div class="tight" style="flex:0 0 auto"><label>&nbsp;</label><label class="chk" style="display:flex;gap:5px;align-items:center;font-size:12px;margin:0"><input type="checkbox" class="wb-enabled"${e.enabled===false?'':' checked'}> 启用</label></div>
+      <div class="tight" style="flex:0 0 auto"><label>&nbsp;</label><label class="chk" style="display:flex;gap:5px;align-items:center;font-size:12px;margin:0"><input type="checkbox" class="wb-constant"${e.constant?' checked':''}> 常驻</label></div>
+      <div class="tight" style="flex:0 0 auto"><label>&nbsp;</label><button class="ghost wb-del">删除</button></div>
+    </div>
+    <div class="row">
+      <div style="flex:2 1 220px"><label>关键词（逗号分隔）</label><input type="text" class="wb-keys" value="${esc(keys)}"></div>
+      <div style="flex:1 1 160px"><label>次要关键词（可选）</label><input type="text" class="wb-sec" value="${esc(sec)}"></div>
+    </div>
+    <label>注入内容</label><textarea class="wb-text">${esc(e.text||'')}</textarea>
+    <div class="row" style="margin-top:8px">
+      <div class="tight"><label>优先 1-9</label><input type="number" class="wb-pri" min="1" max="9" value="${e.priority||6}"></div>
+      <div class="tight"><label>顺序</label><input type="number" class="wb-order" min="-1000" max="1000" value="${e.order===undefined?100:e.order}"></div>
+      <div class="tight"><label>扫描深度</label><input type="number" class="wb-depth" min="0" max="20" value="${e.depth===undefined?2:e.depth}"></div>
+      <div class="tight"><label>位置</label><select class="wb-pos"><option value="after"${e.position==='before'?'':' selected'}>人设之后</option><option value="before"${e.position==='before'?' selected':''}>人设之前</option></select></div>
+      <div class="tight" style="flex:0 0 auto"><label>&nbsp;</label><label class="chk" style="display:flex;gap:5px;align-items:center;font-size:12px;margin:0"><input type="checkbox" class="wb-cs"${e.caseSensitive?' checked':''}> 区分大小写</label></div>
+    </div>
+  </div>`;
+}
+async function loadBook(){
+  const b = await api('/api/worldbook');
+  $('#wbName').value = b.name||'世界书';
+  $('#wbList').innerHTML = (b.entries||[]).map(wbEntryHTML).join('') || '<p class="tiny">（空世界书：条目里的关键词出现在对话里时才会注入）</p>';
+  bindWbDel();
+}
+function bindWbDel(){
+  $$('.wb-del').forEach(btn=>btn.onclick=()=>{ btn.closest('.wb-entry').remove(); });
+}
+$('#btnWbAdd').onclick = ()=>{
+  const i = $$('.wb-entry').length;
+  $('#wbList').insertAdjacentHTML('beforeend', wbEntryHTML({keys:[],text:'',priority:6}, i));
+  bindWbDel();
+};
+$('#btnWbSave').onclick = async ()=>{
+  const entries = $$('.wb-entry').map(el=>({
+    comment: el.querySelector('.wb-comment').value.trim(),
+    enabled: el.querySelector('.wb-enabled').checked,
+    constant: el.querySelector('.wb-constant').checked,
+    keys: el.querySelector('.wb-keys').value.split(/[,，、]/).map(s=>s.trim()).filter(Boolean),
+    secondaryKeys: el.querySelector('.wb-sec').value.split(/[,，、]/).map(s=>s.trim()).filter(Boolean),
+    text: el.querySelector('.wb-text').value.trim(),
+    priority: parseInt(el.querySelector('.wb-pri').value)||6,
+    order: parseInt(el.querySelector('.wb-order').value)||0,
+    depth: Math.max(0, Math.min(20, parseInt(el.querySelector('.wb-depth').value)||0)),
+    position: el.querySelector('.wb-pos').value==='before'?'before':'after',
+    caseSensitive: el.querySelector('.wb-cs').checked,
+  })).filter(e=>e.text && (e.keys.length || e.constant));
+  try{
+    await post('/api/worldbook',{name:$('#wbName').value.trim()||'世界书', entries});
+    msg('#wbMsg','已保存 '+entries.length+' 条','ok');
+    await loadBook();
+  }catch(e){ msg('#wbMsg','保存失败：'+e.message,'bad'); }
+};
+$('#btnWbImport').onclick = ()=> $('#wbImportFile').click();
+$('#wbImportFile').onchange = async e=>{
+  const f = e.target.files[0]; if(!f) return;
+  try{
+    const doc = JSON.parse(await f.text());
+    const r = await post('/api/worldbook/import',{doc, mode:'merge'});
+    msg('#wbMsg','已导入并合并，共 '+((r.worldbook||{}).entries||[]).length+' 条','ok');
+    await loadBook();
+  }catch(err){ msg('#wbMsg','导入失败：'+err.message,'bad'); }
+  e.target.value='';
+};
+$('#btnWbExport').onclick = async ()=>{
+  try{
+    const j = await api('/api/worldbook/export?format=st');
+    const blob = new Blob([JSON.stringify(j,null,2)],{type:'application/json'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = (j.name||'worldbook')+'.json'; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+    msg('#wbMsg','已导出酒馆 World Info 格式','ok');
+  }catch(e){ msg('#wbMsg','导出失败：'+e.message,'bad'); }
+};
+
+/* ---------------- 角色卡 ---------------- */
+const SELF_KEYS = ['陌生人','日常','只两人时','生气时'];
+const ADDR_KEYS = ['0-25','25-45','45-65','65-85','85-100'];
+async function loadCard(){
+  const c = await api('/api/card');
+  $('#cardSelf').innerHTML = SELF_KEYS.map(k=>`<div><label>${k}</label><input type="text" id="sc_${k}" value="${esc((c.selfCall||{})[k]||'')}"></div>`).join('');
+  $('#cardAddr').innerHTML = ADDR_KEYS.map(k=>`<div><label>好感 ${k}</label><input type="text" id="ad_${k}" value="${esc((c.address||{})[k]||'')}"></div>`).join('');
+  $('#c_catch').value = (c.catchphrase||[]).join('\n');
+  $('#c_gest').value = (c.gestures||[]).join('\n');
+  $('#c_never').value = (c.neverSay||[]).join('\n');
+  $('#c_care').value = c.careStyle||'';
+  $('#c_line').value = c.bottomLine||'';
+  $('#c_inti').value = c.intimate||'';
+}
+function collectCard(){
+  const selfCall={}, address={};
+  SELF_KEYS.forEach(k=>selfCall[k]=$('#sc_'+k).value.trim());
+  ADDR_KEYS.forEach(k=>address[k]=$('#ad_'+k).value.trim());
+  const lines = id => $('#'+id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+  return {selfCall, address, catchphrase:lines('c_catch'), gestures:lines('c_gest'), neverSay:lines('c_never'),
+    careStyle:$('#c_care').value.trim(), bottomLine:$('#c_line').value.trim(), intimate:$('#c_inti').value.trim()};
+}
+$('#btnCardSave').onclick = async ()=>{
+  try{ await post('/api/card',collectCard()); msg('#cardMsg','已保存','ok'); await loadCard(); }
+  catch(e){ msg('#cardMsg','保存失败：'+e.message,'bad'); }
+};
+$('#btnCardGen').onclick = async ()=>{
+  if(!confirm('会让模型按当前人设重写这张卡，覆盖现有内容。继续？')) return;
+  msg('#cardMsg','生成中…','warn');
+  try{
+    const r = await post('/api/enhance/card/generate',{});
+    if(r.ok){ await loadCard(); msg('#cardMsg','已按人设重写并保存','ok'); }
+    else msg('#cardMsg','生成失败：'+(r.error||'模型没按 JSON 返回'),'bad');
+  }catch(e){ msg('#cardMsg','生成失败：'+e.message,'bad'); }
+};
+
+/* ---------------- 提示词预览 ---------------- */
+$('#btnPrompt').onclick = async ()=>{
+  $('#psystem').textContent = '生成中…';
+  try{
+    const r = await post('/api/enhance/prompt',{q:$('#pq').value.trim()});
+    $('#psystem').textContent = r.system || '（空）';
+    const blocks = r.blocks||[];
+    $('#pblocks').innerHTML = blocks.length ? `<table><thead><tr><th>槽位</th><th>字数</th><th>状态</th></tr></thead><tbody>
+      ${blocks.map(b=>`<tr><td>${esc(b.name||b.key||'')}</td><td>${b.chars!=null?b.chars:(b.text||'').length}</td><td>${b.dropped?'<span class="tag">超预算已裁</span>':(b.truncated?'<span class="tag">截断</span>':'<span class="tag">完整</span>')}</td></tr>`).join('')}
+      </tbody></table><p class="hint">总字数：${r.chars||0}</p>` : '';
+  }catch(e){ $('#psystem').textContent = '失败：'+e.message; }
+};
+
+/* ---------------- 设置 ---------------- */
+async function loadCfg(){
+  const r = await api('/api/enhance/config');
+  $('#cfgJson').value = JSON.stringify(r.enhance||{}, null, 2);
+}
+$('#btnCfgSave').onclick = async ()=>{
+  let obj;
+  try{ obj = JSON.parse($('#cfgJson').value||'{}'); }
+  catch(e){ return msg('#cfgMsg','JSON 格式不对：'+e.message,'bad'); }
+  try{
+    const r = await post('/api/enhance/config',{enhance:obj});
+    $('#cfgJson').value = JSON.stringify(r.enhance||{}, null, 2);
+    msg('#cfgMsg','已保存并生效','ok');
+    await loadSummary();
+  }catch(e){ msg('#cfgMsg','保存失败：'+e.message,'bad'); }
+};
+
+/* ---------------- 维护操作 ---------------- */
+$('#btnRebuild').onclick = async ()=>{
+  if(!confirm('会用当前聊天记录重建片段索引（已抽取的事实保留）。继续？')) return;
+  msg('#opsMsg','重建中…','warn');
+  try{ const r = await post('/api/enhance/rebuild',{}); msg('#opsMsg','已重建 '+r.chunks+' 个片段','ok'); await loadSummary(); }
+  catch(e){ msg('#opsMsg','失败：'+e.message,'bad'); }
+};
+$('#btnExtract').onclick = async ()=>{
+  msg('#opsMsg','抽取中…','warn');
+  try{ const r = await post('/api/enhance/extract',{}); msg('#opsMsg','抽出 '+(r.count||0)+' 条'+(r.added&&r.added.length?'：'+r.added.join(' / '):''),'ok'); await loadSummary(); await loadFacts(); }
+  catch(e){ msg('#opsMsg','失败：'+e.message,'bad'); }
+};
+$('#btnVectors').onclick = async ()=>{
+  msg('#opsMsg','计算中…','warn');
+  try{ const r = await post('/api/enhance/vectors',{}); msg('#opsMsg','本次补了 '+(r.todo||0)+' 条向量'+(r.todo?'':'(可能没配 embedding key)'),'ok'); await loadSummary(); }
+  catch(e){ msg('#opsMsg','失败：'+e.message,'bad'); }
+};
+
+/* ---------------- 启动 ---------------- */
+async function loadAll(){
+  try{ await loadSummary(); }catch(e){ $('#who').textContent = '载入失败：'+e.message; return; }
+  await Promise.all([loadBook().catch(()=>{}), loadCard().catch(()=>{}), loadFacts().catch(()=>{}), loadCfg().catch(()=>{})]);
+}
+loadAll();
+</script>
+</body>
+</html>
