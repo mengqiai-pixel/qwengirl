@@ -72,6 +72,11 @@ cd app
 node core/selftest.js
 ```
 
+## 文档与技能
+
+- [项目经验总结](docs/项目经验总结.md)：架构、关键决策、踩过的坑与解决办法、验证清单。
+- [qwengirl-dev skill](.agents/skills/qwengirl-dev/SKILL.md)：可复用的开发/调试/部署流程（Capy、Claude Code 等支持  的代理可直接使用）。
+
 ## 说明
 
 - 本项目只负责界面、记忆、提示词和本地服务，模型能力由你配置的 OpenAI 兼容接口提供。
