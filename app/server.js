@@ -32,6 +32,8 @@ function charFiles(id) {
     look: path.join(dir, 'look.json'),
     diary: path.join(dir, 'diary.json'),
     gallery: path.join(dir, 'gallery.json'),
+    stories: path.join(dir, 'stories.json'),
+    scenes: path.join(dir, 'scenes.json'),
   };
 }
 function readJSONFile(file, fallback) {
@@ -142,17 +144,168 @@ let diary = loadJSON('diary', []);
 if (!Array.isArray(diary)) diary = [];
 let gallery = loadJSON('gallery', []);
 if (!Array.isArray(gallery)) gallery = [];
+const GALLERY_CATEGORIES = { daily: '日常', out: '外出', mall: '商场试衣', full: '全身', work: '职场', portrait: '人物写真', closeup: '特写' };
+function normalizeGallery() {
+  for (const g of gallery) {
+    if (!g) continue;
+    if (!GALLERY_CATEGORIES[g.category]) g.category = 'daily';
+    if (typeof g.favorite !== 'boolean') g.favorite = false;
+    if (typeof g.cover !== 'boolean') g.cover = false;
+    if (typeof g.trashedAt !== 'string') g.trashedAt = '';
+  }
+}
+normalizeGallery();
+let stories = loadJSON('stories', []);
+if (!Array.isArray(stories)) stories = [];
+let activeStoryId = state.activeStoryId || '';
+if (activeStoryId) {
+  const as0 = stories.find(s => s.id === activeStoryId);
+  if (as0) { if (!Array.isArray(as0.chat)) as0.chat = []; chat = as0.chat; }
+  else { activeStoryId = ''; delete state.activeStoryId; }
+}
+let scenes = loadJSON('scenes', []);
+if (!Array.isArray(scenes)) scenes = [];
+const SCENE_CATEGORIES = { home: '家里', work: '职场', out: '外出' };
+function normalizeScenes() {
+  for (const sc of scenes) {
+    if (!sc) continue;
+    if (!SCENE_CATEGORIES[sc.category]) sc.category = 'out';
+    if (typeof sc.favorite !== 'boolean') sc.favorite = false;
+    if (typeof sc.description !== 'string') sc.description = '';
+    if (typeof sc.image !== 'string') sc.image = '';
+  }
+}
+normalizeScenes();
+if (!state.now || typeof state.now !== 'object') state.now = { location: '', activity: '', expression: '', note: '', at: '' };
+if (!Array.isArray(state.statusHistory)) state.statusHistory = [];
 migrateDiary();
 const save = {
   config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, tts: config.tts, enhance: config.enhance || {}, accessPassword: config.accessPassword || '' }),
   character: () => saveJSON('character', character),
-  chat: () => saveJSON('chat', chat),
+  chat: () => (activeStory() ? saveJSON('stories', stories) : saveJSON('chat', chat)),
   memory: () => saveJSON('memory', memories),
   state: () => saveJSON('state', state),
   look: () => saveJSON('look', look),
   diary: () => saveJSON('diary', diary),
   gallery: () => saveJSON('gallery', gallery),
+  stories: () => saveJSON('stories', stories),
+  scenes: () => saveJSON('scenes', scenes),
 };
+const BACKUP_LOG_FILE = path.join(DATA, 'backup-log.json');
+function backupLog() { try { const a = JSON.parse(fs.readFileSync(BACKUP_LOG_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } }
+function pushBackupLog(entry) {
+  try {
+    const a = backupLog(); a.unshift(entry);
+    fs.writeFileSync(BACKUP_LOG_FILE, JSON.stringify(a.slice(0, 20), null, 2));
+  } catch {}
+}
+
+/* ---------------- 故事支线（故事空间） ---------------- */
+const STORY_STATUS = { draft: '草稿', ready: '待开启', ongoing: '进行中', paused: '暂停', done: '已完结' };
+const STORY_TEMPLATES = [
+  { title: '办公室加班夜', scene: '公司办公室', time: '深夜十一点', outfit: '白衬衫配黑色包臀裙', mood: '暧昧又克制', setting: '整层楼只剩你们两个人，灯只开了头顶那一排，窗外是城市的夜景。', opening: '（把最后一份文件合上，抬头看你）……都这个点了，你还不走？', preferences: '慢一点，多写眼神和距离感', tags: ['加班', '办公室'] },
+  { title: '阳台看风景', scene: '家里的阳台', time: '傍晚日落时分', outfit: '宽松的家居裙', mood: '安静温柔', setting: '晚风很轻，楼下有小孩在跑，天边一层一层地红下去。', opening: '（靠在栏杆上，回头朝你笑）快来看，今天的晚霞特别好看。', preferences: '日常、松弛、有生活感', tags: ['傍晚', '日常'] },
+  { title: '雨天居家', scene: '家里客厅', time: '下雨的周末下午', outfit: '旧T恤和短裤，头发随便盘着', mood: '慵懒黏人', setting: '雨下了一整天，窗户上都是水痕，屋里只开了一盏暖灯。', opening: '（抱着抱枕缩在沙发上，听见你开门）你回来啦……外面雨大不大？', preferences: '黏人一点，多写小动作', tags: ['雨天', '居家'] },
+  { title: '出差的酒店夜', scene: '外地酒店的房间里', time: '晚上十点', outfit: '浴袍', mood: '大胆又想念', setting: '出差的第一晚，行李箱还摊在地上，窗外是陌生的城市灯火。', opening: '（刚洗完澡，头发还湿着，靠在床头给你发消息）房间好大，一个人有点空。', preferences: '直接一点，多写想念', tags: ['出差', '酒店'] },
+  { title: '约会回来之后', scene: '回家的路上和楼下', time: '周五晚上', outfit: '约会穿的连衣裙', mood: '甜而不舍', setting: '刚看完电影，手还牵着，路灯把影子拉得很长。', opening: '（在楼下停住脚步，仰头看你）……到家了。那，明天还见吗？', preferences: '甜一点，多写对话', tags: ['约会', '夜晚'] },
+  { title: '周末清晨', scene: '卧室', time: '周末早上八点', outfit: '睡衣', mood: '慵懒亲昵', setting: '阳光从窗帘缝里漏进来，闹钟还没响，被子暖烘烘的。', opening: '（迷迷糊糊翻了个身，声音还带着睡意）……几点了？别起那么早嘛。', preferences: '慢节奏，多写晨间的慵懒', tags: ['清晨', '卧室'] },
+];
+function activeStory() { return stories.find(s => s.id === activeStoryId) || null; }
+function storyMeta(s) {
+  const { chat: _c, ...rest } = s;
+  return Object.assign({}, rest, { messageCount: Array.isArray(s.chat) ? s.chat.length : 0 });
+}
+function storiesPublic() {
+  return stories.map(storyMeta).sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+}
+function storyPromptText() {
+  const s = activeStory();
+  if (!s) return '';
+  const lines = ['【故事支线：' + (s.title || '未命名') + '】', '这是一段独立于主线的故事支线（旁聊），只在这条支线里成立，不影响主线剧情和主线记忆。按下面的设定和开场白继续演下去，保持你的人设和说话方式。'];
+  if (s.scene) lines.push('- 地点：' + s.scene);
+  if (s.time) lines.push('- 时间：' + s.time);
+  if (s.outfit) lines.push('- 你的穿着：' + s.outfit);
+  if (s.mood) lines.push('- 氛围：' + s.mood);
+  if (s.setting) lines.push('- 故事设定：' + s.setting);
+  if (s.preferences) lines.push('- 对方的偏好：' + s.preferences);
+  if (Array.isArray(s.tags) && s.tags.length) lines.push('- 标签：' + s.tags.join('、'));
+  return lines.join('\n');
+}
+function normalizeStory(d) {
+  const src = d || {};
+  const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const tags = Array.isArray(src.tags)
+    ? src.tags.map(t => str(t, 16)).filter(Boolean)
+    : str(src.tags, 120).split(/[,，、\s]+/).filter(Boolean);
+  return {
+    title: str(src.title, 60),
+    scene: str(src.scene, 60),
+    time: str(src.time, 60),
+    outfit: str(src.outfit, 120),
+    mood: str(src.mood, 40),
+    setting: str(src.setting, 600),
+    opening: str(src.opening, 600),
+    preferences: str(src.preferences, 300),
+    tags: tags.slice(0, 8),
+    status: STORY_STATUS[src.status] ? src.status : 'ready',
+    favorite: !!src.favorite,
+  };
+}
+
+/* ---------------- 此刻的她（当前状态 + 状态足迹 + 场景库） ---------------- */
+function currentOutfitLabel() {
+  const st = activeStory();
+  if (st && st.outfit) return st.outfit;
+  const o = (look.wardrobe || []).find(x => x.id === look.currentOutfit);
+  return o ? (o.label || '') : '';
+}
+function pushStatusHistory() {
+  const n = state.now || {};
+  const entry = {
+    id: 'sh' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    location: n.location || '', activity: n.activity || '', expression: n.expression || '',
+    mood: state.mood || '', outfit: currentOutfitLabel(), at: n.at || now().toISOString(),
+  };
+  if (!Array.isArray(state.statusHistory)) state.statusHistory = [];
+  const last = state.statusHistory[state.statusHistory.length - 1];
+  if (last && last.location === entry.location && last.activity === entry.activity && last.expression === entry.expression && last.mood === entry.mood && last.outfit === entry.outfit) {
+    last.at = entry.at;
+  } else {
+    state.statusHistory.push(entry);
+    if (state.statusHistory.length > 80) state.statusHistory = state.statusHistory.slice(-80);
+  }
+}
+function applyStatus(patch) {
+  const cur = state.now || (state.now = { location: '', activity: '', expression: '', note: '', at: '' });
+  const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const next = {
+    location: patch.location !== undefined ? str(patch.location, 40) : (cur.location || ''),
+    activity: patch.activity !== undefined ? str(patch.activity, 60) : (cur.activity || ''),
+    expression: patch.expression !== undefined ? str(patch.expression, 20) : (cur.expression || ''),
+    note: patch.note !== undefined ? str(patch.note, 120) : (cur.note || ''),
+    at: now().toISOString(),
+  };
+  const changed = next.location !== (cur.location || '') || next.activity !== (cur.activity || '') || next.expression !== (cur.expression || '') || next.note !== (cur.note || '');
+  if (!changed && cur.at) return false;
+  state.now = next;
+  pushStatusHistory();
+  save.state();
+  broadcast({ type: 'status' });
+  return true;
+}
+function normalizeScene(d) {
+  const src = d || {};
+  const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  return {
+    name: str(src.name, 30),
+    category: SCENE_CATEGORIES[src.category] ? src.category : 'out',
+    description: str(src.description, 300),
+    favorite: !!src.favorite,
+  };
+}
+function scenesPublic() {
+  return scenes.slice().sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
 
 /* ---------------- 增强层接线（记忆 RAG / 世界书 / 角色卡 / 输出契约 / 诊断） ---------------- */
 let lastPromptBlocks = [];
@@ -194,7 +347,6 @@ function loadCharacterData(id) {
   activeId = id;
   index.active = id; saveIndex();
   character = Object.assign({}, DEFAULT_CHARACTER, loadJSON('character', {}));
-  chat = loadJSON('chat', []);
   memories = loadJSON('memory', []);
   look = Object.assign({}, DEFAULT_LOOK, loadJSON('look', {}));
   if (!Array.isArray(look.wardrobe) || !look.wardrobe.length) look.wardrobe = DEFAULT_WARDROBE.slice();
@@ -209,6 +361,18 @@ function loadCharacterData(id) {
   if (!Array.isArray(diary)) diary = [];
   gallery = loadJSON('gallery', []);
   if (!Array.isArray(gallery)) gallery = [];
+  normalizeGallery();
+  stories = loadJSON('stories', []);
+  if (!Array.isArray(stories)) stories = [];
+  scenes = loadJSON('scenes', []);
+  if (!Array.isArray(scenes)) scenes = [];
+  normalizeScenes();
+  if (!state.now || typeof state.now !== 'object') state.now = { location: '', activity: '', expression: '', note: '', at: '' };
+  if (!Array.isArray(state.statusHistory)) state.statusHistory = [];
+  activeStoryId = state.activeStoryId || '';
+  const as = activeStory();
+  if (as) { if (!Array.isArray(as.chat)) as.chat = []; chat = as.chat; }
+  else { activeStoryId = ''; chat = loadJSON('chat', []); }
   migrateDiary();
   enhAttach();
 }
@@ -432,7 +596,7 @@ function isVideoFile(url) { return /\.(mp4|m4v|webm|mov|ogv)(\?|$)/i.test(String
 function availableImages() {
   const out = [];
   for (const g of gallery) {
-    if (g && g.file) out.push({ id: 'g:' + g.id, label: g.label || '相册照片', desc: g.desc || '', file: g.file, source: 'gallery' });
+    if (g && g.file && !g.trashedAt) out.push({ id: 'g:' + g.id, label: g.label || '相册照片', desc: g.desc || '', file: g.file, source: 'gallery' });
   }
   for (const o of (look.wardrobe || [])) {
     if (!o || !o.file) continue;
@@ -467,6 +631,20 @@ function pickImageForReply(meta, userText) {
 
 /* ---------------- 工具 ---------------- */
 function now() { return new Date(); }
+/* 角色所在城市的当地时间（没设时区就用本机时间） */
+function charNowParts() {
+  const d = now();
+  const tz = String(character.timezone || '').trim();
+  if (tz) {
+    try {
+      const local = new Date(d.toLocaleString('en-US', { timeZone: tz }));
+      if (!isNaN(local.getTime())) {
+        return { hour: local.getHours(), minute: local.getMinutes(), weekday: '日一二三四五六'[local.getDay()], date: local.toISOString().slice(0, 10) };
+      }
+    } catch {}
+  }
+  return { hour: d.getHours(), minute: d.getMinutes(), weekday: '日一二三四五六'[d.getDay()], date: d.toISOString().slice(0, 10) };
+}
 function tsStr(t) {
   return new Date(t || now()).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
@@ -861,9 +1039,9 @@ function parseMeta(text) {
 function systemPromptLegacy({ proactiveReason } = {}) {
   const aff = Math.round(state.affection);
   const stage = affectionStage(aff);
-  const t = now();
-  const weekday = '日一二三四五六'[t.getDay()];
-  const hour = t.getHours();
+  const tp = charNowParts();
+  const weekday = tp.weekday;
+  const hour = tp.hour;
   const daypart = hour < 6 ? '凌晨' : hour < 12 ? '上午' : hour < 14 ? '中午' : hour < 18 ? '下午' : hour < 23 ? '晚上' : '深夜';
   const mems = activeMemories().map(m => '- ' + (m.pinned ? '【置顶】' : '') + m.text).join('\n') || '（暂无，可以在聊天中自然关心，不要凭空编造对方的信息）';
   const days = daysTogether();
@@ -872,11 +1050,25 @@ function systemPromptLegacy({ proactiveReason } = {}) {
   if (character.personality) profileLines.push('- 性格：' + character.personality);
   if (character.scenario) profileLines.push('- 场景与背景：' + character.scenario);
   if (character.speechStyle) profileLines.push('- 说话风格：' + character.speechStyle);
+  for (const [label, val] of [['身份', character.role], ['与对方的关系', character.relationship], ['怎么称呼对方', character.callUser], ['生日', character.birthday], ['身高', character.height], ['所在城市', character.city], ['喜好', character.likes], ['忌讳', character.dislikes]]) {
+    if (val && String(val).trim()) profileLines.push('- ' + label + '：' + String(val).trim());
+  }
   if (profileLines.length) p += `\n\n【角色档案】\n${profileLines.join('\n')}`;
+  if (character.rules && String(character.rules).trim()) p += `\n\n【相处规则（对方给你定的，优先遵守）】\n${String(character.rules).trim()}`;
   if (character.examples) p += `\n\n【对话示例（学这个语气和节奏，不要照抄内容）】\n${String(character.examples).replace(/\{\{user\}\}/gi, '对方').replace(/\{\{char\}\}/gi, character.nickname || character.name || '她').slice(0, 1600)}`;
-  p += `\n\n【当前状态】\n好感度：${aff}/100（${stage}阶段）。心情：${state.mood}（${emotionLabel()}）。你们认识第${days}天。现在是${daypart}（星期${weekday}），你此刻${currentActivity(hour, t.getMinutes())}。称呼对方时若记忆中有TA的称呼请使用。`;
+  p += `\n\n【当前状态】\n好感度：${aff}/100（${stage}阶段）。心情：${state.mood}（${emotionLabel()}）。你们认识第${days}天。现在是${daypart}（星期${weekday}）${character.city ? '，你在' + character.city : ''}，你此刻${currentActivity(hour, tp.minute)}。称呼对方时若记忆中有TA的称呼请使用。`;
+  const st = activeStory();
+  if (st) p += '\n\n' + storyPromptText();
+  const nw = state.now || {};
+  const nowBits = [];
+  if (nw.location) nowBits.push('你此刻在：' + nw.location);
+  if (nw.activity) nowBits.push('你正在：' + nw.activity);
+  if (nw.expression) nowBits.push('你此刻的表情：' + nw.expression);
+  if (nw.note) nowBits.push('此刻的状态备注：' + nw.note);
+  if (nowBits.length) p += '\n【此刻的你】' + nowBits.join('；') + '。';
   const outfit = (look.wardrobe || []).find(o => o.id === look.currentOutfit);
-  if (outfit) p += `\n【你今天的穿着】${outfit.label}：${outfit.desc || '（无描述）'}。如果对方聊到你的穿着或你想自然带出，可以按这个描述说，不要凭空编造别的衣服。`;
+  if (st && st.outfit) p += `\n【你在这段故事里的穿着】${st.outfit}。如果对方聊到你的穿着或你想自然带出，可以按这个描述说，不要凭空编造别的衣服。`;
+  else if (outfit) p += `\n【你今天的穿着】${outfit.label}：${outfit.desc || '（无描述）'}。如果对方聊到你的穿着或你想自然带出，可以按这个描述说，不要凭空编造别的衣服。`;
   const openFollowups = (state.followups || []).filter(f => !f.done && !f.asked && f.kind !== 'important');
   if (openFollowups.length) p += `\n【TA提过还没到时间的事】${openFollowups.map(f => f.text).join('；')}。如果聊到相关话题可以自然提起，但不要生硬追问。`;
   const importantNotes = (state.followups || []).filter(f => !f.done && f.kind === 'important');
@@ -903,24 +1095,34 @@ function systemPromptLegacy({ proactiveReason } = {}) {
 /* 增强版：分槽位 + 预算 + 记忆检索 + 世界书 + 角色卡；任何一步报错都退回旧版 */
 function stateLinesForPrompt() {
   const aff = Math.round(state.affection);
-  const t = now();
-  const weekday = '日一二三四五六'[t.getDay()];
-  const hour = t.getHours();
+  const tp = charNowParts();
+  const weekday = tp.weekday;
+  const hour = tp.hour;
   const daypart = hour < 6 ? '凌晨' : hour < 12 ? '上午' : hour < 14 ? '中午' : hour < 18 ? '下午' : hour < 23 ? '晚上' : '深夜';
   const nick = character.nickname || character.name;
   const lines = [
     `好感度：${aff}/100（${affectionStage(aff)}阶段）`,
     `心情：${state.mood}（${emotionLabel()}）`,
-    `你们认识第${daysTogether()}天，现在是${daypart}（星期${weekday}）`,
-    `你此刻${currentActivity(hour, t.getMinutes())}`,
+    `你们认识第${daysTogether()}天，现在是${daypart}（星期${weekday}）` + (character.city ? `，你在${character.city}` : ''),
+    `你此刻${currentActivity(hour, tp.minute)}`,
   ];
   if (aff < 25) lines.push('这一档说话要自然友好，不要过度亲昵，别急着用昵称');
   else if (aff < 45) lines.push(`这一档可以开玩笑、互相打趣，可以自称「${nick}」或让对方这么叫你`);
   else if (aff < 65) lines.push('这一档很亲近，语气可以带一点撒娇和关心，偶尔主动提起之前聊过的事');
   else if (aff < 85) lines.push('这一档是恋人，语气亲昵自然，可以撒点小娇、表达想念');
   else lines.push('这一档是热恋，像热恋情侣一样说话，但保持你的性格（有主见、用细节说话）');
-  const outfit = (look.wardrobe || []).find(o => o.id === look.currentOutfit);
-  if (outfit) lines.push(`你今天的穿着：${outfit.label}——${outfit.desc || '（无描述）'}。聊到穿着时按这个说，不要凭空编别的衣服`);
+  const st = activeStory();
+  if (st && st.outfit) {
+    lines.push(`你在这段故事里的穿着：${st.outfit}。聊到穿着时按这个说，不要凭空编别的衣服`);
+  } else {
+    const outfit = (look.wardrobe || []).find(o => o.id === look.currentOutfit);
+    if (outfit) lines.push(`你今天的穿着：${outfit.label}——${outfit.desc || '（无描述）'}。聊到穿着时按这个说，不要凭空编别的衣服`);
+  }
+  const nw = state.now || {};
+  if (nw.location) lines.push(`你此刻在：${nw.location}`);
+  if (nw.activity) lines.push(`你正在：${nw.activity}`);
+  if (nw.expression) lines.push(`你此刻的表情：${nw.expression}`);
+  if (nw.note) lines.push(`此刻的状态备注：${nw.note}`);
   const openFollowups = (state.followups || []).filter(f => !f.done && !f.asked && f.kind !== 'important');
   if (openFollowups.length) lines.push('TA提过、还没到时间的事：' + openFollowups.map(f => f.text).join('；') + '（聊到可以自然提起，别生硬追问）');
   const importantNotes = (state.followups || []).filter(f => !f.done && f.kind === 'important');
@@ -937,6 +1139,8 @@ async function systemPrompt({ proactiveReason, query } = {}) {
       notes: activeMemories().map(m => ({ text: m.text, pinned: !!m.pinned })),
       stickers: allStickers().map(s => s.id),
       images: availableImages().map(i => i.id + '=' + i.label),
+      scenes: scenes.map(s => s.name),
+      story: storyPromptText(),
       intimacyMode: !!config.intimacyMode,
       proactiveReason: proactiveReason || '',
     });
@@ -1228,10 +1432,14 @@ async function doChat(userText, extra = {}) {
   if (gain) state.affection = clamp(state.affection + gain, 0, 100);
   if (mood) state.mood = mood;
   updateEmotion(mood, gain);
+  if (meta.status && typeof meta.status === 'object') applyStatus(meta.status);
+  else pushStatusHistory();
   save.state(); broadcast({ type: 'state', affection: state.affection, mood: state.mood, stage: affectionStage(state.affection), emotion: state.emotion, affectionDelta: gain });
   // 记忆：落 chunk（立刻可检索）+ 后台「抽取 → 归档 → 老化」；RAG 关掉时才用旧的逐句抽取
+  // 故事支线是独立剧情，不往主线记忆和待办里写东西
   const stickerOnly = extra.type === 'sticker';
   const memCfg = (config.enhance && config.enhance.memory) || {};
+  if (activeStoryId) return m;
   if (!stickerOnly && memCfg.rag !== false) {
     enh.afterTurn(userText, replyText).then(r => {
       const added = (r && r.added) || [];
@@ -1362,6 +1570,13 @@ async function synthesize(text, opts = {}) {
 /* ---------------- 自定义声音（上传音频 → GPT-SoVITS 零样本克隆） ---------------- */
 const VOICE_DIR = path.join(DATA, 'voices');
 const VOICE_FILE = path.join(VOICE_DIR, 'voices.json');
+const TTS_CLIPS_DIR = path.join(DATA, 'tts-clips');
+const TTS_CLIPS_FILE = path.join(DATA, 'tts-clips.json');
+const TTS_PRESETS_FILE = path.join(DATA, 'tts-presets.json');
+function loadTtsClips() { try { const a = JSON.parse(fs.readFileSync(TTS_CLIPS_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } }
+function saveTtsClips(a) { fs.mkdirSync(TTS_CLIPS_DIR, { recursive: true }); fs.writeFileSync(TTS_CLIPS_FILE, JSON.stringify(a.slice(0, 40), null, 2)); }
+function loadTtsPresets() { try { const a = JSON.parse(fs.readFileSync(TTS_PRESETS_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } }
+function saveTtsPresets(a) { fs.writeFileSync(TTS_PRESETS_FILE, JSON.stringify(a.slice(0, 30), null, 2)); }
 const ENGINE_ROOT = path.join(ROOT, '..', 'tts-engine');
 const ENGINE_DIR = path.join(ENGINE_ROOT, 'GPT-SoVITS');
 const ENGINE_PY = path.join(ENGINE_DIR, '.venv', 'Scripts', 'python.exe');
@@ -1488,11 +1703,13 @@ async function proactive(kind, reason) {
 }
 function scheduleTick() {
   decayEmotion();
+  if (activeStoryId) return;
   if (!config.proactive.enabled) return;
   // 读空气：她连发 2 条以上没被回复，就不再主动打扰
   if (trailingAssistant() >= 2) return;
-  const h = now().getHours();
-  const today = now().toISOString().slice(0, 10);
+  const tp = charNowParts();
+  const h = tp.hour;
+  const today = tp.date;
   // 纪念日
   const days = daysTogether();
   for (const ms of [100, 365, 1000, 2000]) {
@@ -1698,7 +1915,9 @@ const server = http.createServer(async (req, res) => {
       followups: state.followups, gifts: state.gifts, giftCatalog: GIFTS,
       diaryCount: diary.length,
       hasPassword: !!config.accessPassword,
-      activeId, characters: listCharacters(), stickers: allStickers(), gallery,
+      activeId, characters: listCharacters(), stickers: allStickers(), gallery, galleryCategories: GALLERY_CATEGORIES,
+      stories: storiesPublic(), activeStoryId, activeStory: activeStory() ? storyMeta(activeStory()) : null, storyTemplates: STORY_TEMPLATES,
+      scenes: scenesPublic(), sceneCategories: SCENE_CATEGORIES, now: state.now, statusHistory: (state.statusHistory || []).slice(-40),
     });
   }
   /* ---- 多角色 ---- */
@@ -1706,7 +1925,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/characters/switch' && req.method === 'POST') {
     const { id } = await body(req);
     if (!index.list.some(c => c.id === id)) return json(res, 404, { error: '角色不存在' });
-    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery();
+    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery(); save.stories(); save.scenes();
     loadCharacterData(id);
     broadcast({ type: 'reload' });
     return json(res, 200, { ok: true, activeId });
@@ -1714,7 +1933,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/characters/create' && req.method === 'POST') {
     const d = await body(req);
     const id = createCharacter(d);
-    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery();
+    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery(); save.stories(); save.scenes();
     loadCharacterData(id);
     broadcast({ type: 'reload' });
     return json(res, 200, { ok: true, id, activeId });
@@ -1737,7 +1956,7 @@ const server = http.createServer(async (req, res) => {
     if (!card || typeof card !== 'object' || (!card.name && !(card.data && card.data.name))) return json(res, 400, { error: '不是有效的角色卡' });
     const avatar = d.avatar && String(d.avatar).startsWith('data:image/') ? d.avatar : '';
     const id = importStCard(card, avatar);
-    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery();
+    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery(); save.stories(); save.scenes();
     loadCharacterData(id);
     broadcast({ type: 'reload' });
     return json(res, 200, { ok: true, id, activeId, name: (card.data && card.data.name) || card.name });
@@ -1805,7 +2024,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   /* ---- 相册（她会从相册和图片造型里挑图发给你） ---- */
-  if (p === '/api/gallery' && req.method === 'GET') return json(res, 200, { images: gallery });
+  if (p === '/api/gallery' && req.method === 'GET') return json(res, 200, { images: gallery, categories: GALLERY_CATEGORIES });
   if (p === '/api/gallery/add' && req.method === 'POST') {
     const d = await body(req);
     if (d.__tooLarge) return json(res, 413, { error: '文件太大了（上限约 60MB）' });
@@ -1814,28 +2033,259 @@ const server = http.createServer(async (req, res) => {
     const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     const saved = saveMedia(d.image, 'gallery-' + activeId + '-' + id);
     if (!saved) return json(res, 400, { error: '图片保存失败' });
-    const item = { id, label: String(d.label || '').trim().slice(0, 20) || '照片', desc: String(d.desc || '').trim().slice(0, 120), file: saved.url, createdAt: new Date().toISOString() };
+    const item = { id, label: String(d.label || '').trim().slice(0, 20) || '照片', desc: String(d.desc || '').trim().slice(0, 120), category: GALLERY_CATEGORIES[d.category] ? d.category : 'daily', favorite: false, cover: false, trashedAt: '', file: saved.url, createdAt: new Date().toISOString() };
     gallery.push(item); save.gallery();
     broadcast({ type: 'gallery' });
     return json(res, 200, { item, images: gallery });
   }
+  if (p === '/api/gallery/update' && req.method === 'POST') {
+    const { id, label, desc, category } = await body(req);
+    const g = gallery.find(x => x.id === id);
+    if (!g) return json(res, 404, { error: '照片不存在' });
+    if (typeof label === 'string') g.label = label.trim().slice(0, 20) || g.label;
+    if (typeof desc === 'string') g.desc = desc.trim().slice(0, 120);
+    if (typeof category === 'string' && GALLERY_CATEGORIES[category]) g.category = category;
+    save.gallery(); broadcast({ type: 'gallery' });
+    return json(res, 200, { item: g, images: gallery });
+  }
+  if (p === '/api/gallery/favorite' && req.method === 'POST') {
+    const { id } = await body(req);
+    const g = gallery.find(x => x.id === id);
+    if (!g) return json(res, 404, { error: '照片不存在' });
+    g.favorite = !g.favorite;
+    save.gallery(); broadcast({ type: 'gallery' });
+    return json(res, 200, { item: g, images: gallery });
+  }
+  if (p === '/api/gallery/cover' && req.method === 'POST') {
+    const { id } = await body(req);
+    const g = gallery.find(x => x.id === id);
+    if (!g) return json(res, 404, { error: '照片不存在' });
+    if (g.trashedAt) return json(res, 400, { error: '回收站里的照片不能设封面' });
+    const wasCover = !!g.cover;
+    for (const x of gallery) x.cover = false;
+    if (!wasCover) g.cover = true;
+    save.gallery(); broadcast({ type: 'gallery' });
+    return json(res, 200, { images: gallery });
+  }
   if (p === '/api/gallery/del' && req.method === 'POST') {
     const { id } = await body(req);
-    const i = gallery.findIndex(g => g.id === id);
+    const g = gallery.find(x => x.id === id);
+    if (!g) return json(res, 404, { error: '照片不存在' });
+    g.trashedAt = now().toISOString(); g.cover = false;
+    save.gallery(); broadcast({ type: 'gallery' });
+    return json(res, 200, { images: gallery });
+  }
+  if (p === '/api/gallery/restore' && req.method === 'POST') {
+    const { id } = await body(req);
+    const g = gallery.find(x => x.id === id);
+    if (!g) return json(res, 404, { error: '照片不存在' });
+    g.trashedAt = '';
+    save.gallery(); broadcast({ type: 'gallery' });
+    return json(res, 200, { images: gallery });
+  }
+  if (p === '/api/gallery/purge' && req.method === 'POST') {
+    const { id } = await body(req);
+    const i = gallery.findIndex(x => x.id === id);
     if (i < 0) return json(res, 404, { error: '照片不存在' });
     const [removed] = gallery.splice(i, 1);
     try { const f = path.join(DATA, dataFileName(removed.file)); if (fs.existsSync(f)) fs.unlinkSync(f); } catch {}
     save.gallery(); broadcast({ type: 'gallery' });
     return json(res, 200, { images: gallery });
   }
-  if (p === '/api/gallery/update' && req.method === 'POST') {
-    const { id, label, desc } = await body(req);
-    const g = gallery.find(x => x.id === id);
-    if (!g) return json(res, 404, { error: '照片不存在' });
-    if (typeof label === 'string') g.label = label.trim().slice(0, 20) || g.label;
-    if (typeof desc === 'string') g.desc = desc.trim().slice(0, 120);
+  if (p === '/api/gallery/batch' && req.method === 'POST') {
+    const { action, ids } = await body(req);
+    const set = new Set(Array.isArray(ids) ? ids : []);
+    if (!set.size) return json(res, 400, { error: '没有选中照片' });
+    if (action === 'trash') {
+      for (const g of gallery) if (set.has(g.id)) { g.trashedAt = now().toISOString(); g.cover = false; }
+    } else if (action === 'restore') {
+      for (const g of gallery) if (set.has(g.id)) g.trashedAt = '';
+    } else if (action === 'purge') {
+      for (const g of gallery.slice()) {
+        if (!set.has(g.id)) continue;
+        try { const f = path.join(DATA, dataFileName(g.file)); if (fs.existsSync(f)) fs.unlinkSync(f); } catch {}
+        gallery.splice(gallery.indexOf(g), 1);
+      }
+    } else if (action === 'favorite') {
+      for (const g of gallery) if (set.has(g.id)) g.favorite = true;
+    } else if (action === 'unfavorite') {
+      for (const g of gallery) if (set.has(g.id)) g.favorite = false;
+    } else {
+      return json(res, 400, { error: '不支持的操作' });
+    }
     save.gallery(); broadcast({ type: 'gallery' });
-    return json(res, 200, { item: g, images: gallery });
+    return json(res, 200, { images: gallery });
+  }
+
+  /* ---- 故事空间（故事支线） ---- */
+  if (p === '/api/stories' && req.method === 'GET') return json(res, 200, { stories: storiesPublic(), activeStoryId, templates: STORY_TEMPLATES, statuses: STORY_STATUS });
+  if (p === '/api/stories/add' && req.method === 'POST') {
+    const d = await body(req);
+    const item = normalizeStory(d);
+    if (!item.title) return json(res, 400, { error: '给这条支线起个名字' });
+    item.id = 'st' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    item.createdAt = item.updatedAt = now().toISOString();
+    item.launchCount = 0; item.lastLaunchAt = ''; item.chat = [];
+    stories.push(item); save.stories();
+    broadcast({ type: 'story' });
+    return json(res, 200, { item: storyMeta(item), stories: storiesPublic() });
+  }
+  if (p === '/api/stories/update' && req.method === 'POST') {
+    const d = await body(req);
+    const s = stories.find(x => x.id === d.id);
+    if (!s) return json(res, 404, { error: '支线不存在' });
+    const patch = normalizeStory(Object.assign({}, s, d));
+    if (!patch.title) return json(res, 400, { error: '给这条支线起个名字' });
+    Object.assign(s, patch, { updatedAt: now().toISOString() });
+    save.stories(); broadcast({ type: 'story' });
+    return json(res, 200, { item: storyMeta(s), stories: storiesPublic() });
+  }
+  if (p === '/api/stories/status' && req.method === 'POST') {
+    const { id, status } = await body(req);
+    const s = stories.find(x => x.id === id);
+    if (!s) return json(res, 404, { error: '支线不存在' });
+    if (!STORY_STATUS[status]) return json(res, 400, { error: '状态不对' });
+    s.status = status; s.updatedAt = now().toISOString();
+    save.stories(); broadcast({ type: 'story' });
+    return json(res, 200, { item: storyMeta(s), stories: storiesPublic() });
+  }
+  if (p === '/api/stories/favorite' && req.method === 'POST') {
+    const { id } = await body(req);
+    const s = stories.find(x => x.id === id);
+    if (!s) return json(res, 404, { error: '支线不存在' });
+    s.favorite = !s.favorite; s.updatedAt = now().toISOString();
+    save.stories(); broadcast({ type: 'story' });
+    return json(res, 200, { item: storyMeta(s), stories: storiesPublic() });
+  }
+  if (p === '/api/stories/duplicate' && req.method === 'POST') {
+    const { id } = await body(req);
+    const src = stories.find(x => x.id === id);
+    if (!src) return json(res, 404, { error: '支线不存在' });
+    const copy = Object.assign({}, src, {
+      id: 'st' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      title: (src.title || '未命名').slice(0, 50) + ' · 副本',
+      status: 'ready', favorite: false, launchCount: 0, lastLaunchAt: '', chat: [],
+      createdAt: now().toISOString(), updatedAt: now().toISOString(),
+    });
+    stories.push(copy); save.stories(); broadcast({ type: 'story' });
+    return json(res, 200, { item: storyMeta(copy), stories: storiesPublic() });
+  }
+  if (p === '/api/stories/del' && req.method === 'POST') {
+    const { id } = await body(req);
+    const i = stories.findIndex(x => x.id === id);
+    if (i < 0) return json(res, 404, { error: '支线不存在' });
+    if (activeStoryId === id) {
+      activeStoryId = ''; delete state.activeStoryId;
+      chat = loadJSON('chat', []);
+      save.state();
+    }
+    stories.splice(i, 1); save.stories();
+    broadcast({ type: 'story' }); broadcast({ type: 'chat' });
+    return json(res, 200, { stories: storiesPublic(), activeStoryId });
+  }
+  if (p === '/api/stories/launch' && req.method === 'POST') {
+    const { id } = await body(req);
+    const s = stories.find(x => x.id === id);
+    if (!s) return json(res, 404, { error: '支线不存在' });
+    if (activeStoryId && activeStoryId !== id) save.chat();
+    if (!Array.isArray(s.chat)) s.chat = [];
+    activeStoryId = id; state.activeStoryId = id; chat = s.chat;
+    s.status = 'ongoing'; s.launchCount = (s.launchCount || 0) + 1; s.lastLaunchAt = now().toISOString(); s.updatedAt = now().toISOString();
+    if (!s.chat.length) {
+      const opening = String(s.opening || '').trim() || `（${s.title || '新的故事'}）`;
+      pushMsg('assistant', opening, { type: 'story-opening' });
+    }
+    save.state(); save.stories();
+    broadcast({ type: 'story' }); broadcast({ type: 'chat' });
+    return json(res, 200, { ok: true, activeStoryId, story: storyMeta(s), stories: storiesPublic() });
+  }
+  if (p === '/api/stories/leave' && req.method === 'POST') {
+    if (activeStoryId) save.stories();
+    activeStoryId = ''; delete state.activeStoryId;
+    chat = loadJSON('chat', []);
+    save.state();
+    broadcast({ type: 'story' }); broadcast({ type: 'chat' });
+    return json(res, 200, { ok: true, activeStoryId: '' });
+  }
+  if (p === '/api/stories/draft' && req.method === 'POST') {
+    const { prompt } = await body(req);
+    const idea = String(prompt || '').trim().slice(0, 200);
+    let draft = null;
+    if (llmConfigured()) {
+      try {
+        const sys = '你是故事策划。根据用户的一句话灵感，为角色「' + (character.nickname || character.name) + '」写一条故事支线设定。只输出一个 JSON 对象，不要代码块、不要解释：{"title":"支线名字(不超过20字)","scene":"地点","time":"时间","outfit":"她的穿着","mood":"氛围(2-6字)","setting":"故事设定(1-2句)","opening":"她的开场白(带一个括号动作，1-2句)","preferences":"对方的偏好(一句话)","tags":["标签1","标签2"]}';
+        const raw = await callLLM([{ role: 'system', content: sys }, { role: 'user', content: idea || '随便想一个有意思的场景' }]);
+        const m = /\{[\s\S]*\}/.exec(String(raw || ''));
+        if (m) draft = normalizeStory(JSON.parse(m[0]));
+      } catch (e) { console.warn('[故事] AI 拟稿失败：' + e.message); }
+    }
+    if (!draft || !draft.title) {
+      const t = STORY_TEMPLATES[Math.floor(Math.random() * STORY_TEMPLATES.length)];
+      draft = normalizeStory(Object.assign({}, t, idea ? { setting: idea } : {}));
+    }
+    return json(res, 200, { draft });
+  }
+
+  /* ---- 此刻的她：当前状态 + 状态足迹 + 场景库 ---- */
+  if (p === '/api/scenes' && req.method === 'GET') return json(res, 200, { scenes: scenesPublic(), categories: SCENE_CATEGORIES });
+  if (p === '/api/scenes/add' && req.method === 'POST') {
+    const d = await body(req);
+    if (d.__tooLarge) return json(res, 413, { error: '文件太大了（上限约 60MB）' });
+    const item = normalizeScene(d);
+    if (!item.name) return json(res, 400, { error: '给这个场景起个名字' });
+    let image = '';
+    if (d.image && String(d.image).startsWith('data:')) {
+      const info = mediaExt(d.image);
+      if (!info || info.kind !== 'image') return json(res, 400, { error: '场景图需要图片文件（jpg / png / webp / gif）' });
+      const saved = saveMedia(d.image, 'scene-' + activeId + '-' + Date.now().toString(36));
+      if (!saved) return json(res, 400, { error: '场景图保存失败' });
+      image = saved.url;
+    }
+    item.id = 'sc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    item.image = image;
+    item.createdAt = now().toISOString();
+    scenes.push(item); save.scenes();
+    broadcast({ type: 'scenes' });
+    return json(res, 200, { item, scenes: scenesPublic() });
+  }
+  if (p === '/api/scenes/update' && req.method === 'POST') {
+    const d = await body(req);
+    const sc = scenes.find(x => x.id === d.id);
+    if (!sc) return json(res, 404, { error: '场景不存在' });
+    const patch = normalizeScene(Object.assign({}, sc, d));
+    if (!patch.name) return json(res, 400, { error: '给这个场景起个名字' });
+    Object.assign(sc, patch);
+    if (d.image && String(d.image).startsWith('data:')) {
+      const info = mediaExt(d.image);
+      if (!info || info.kind !== 'image') return json(res, 400, { error: '场景图需要图片文件（jpg / png / webp / gif）' });
+      const saved = saveMedia(d.image, 'scene-' + activeId + '-' + Date.now().toString(36));
+      if (saved) sc.image = saved.url;
+    }
+    if (d.image === '') sc.image = '';
+    save.scenes(); broadcast({ type: 'scenes' });
+    return json(res, 200, { item: sc, scenes: scenesPublic() });
+  }
+  if (p === '/api/scenes/favorite' && req.method === 'POST') {
+    const { id } = await body(req);
+    const sc = scenes.find(x => x.id === id);
+    if (!sc) return json(res, 404, { error: '场景不存在' });
+    sc.favorite = !sc.favorite;
+    save.scenes(); broadcast({ type: 'scenes' });
+    return json(res, 200, { item: sc, scenes: scenesPublic() });
+  }
+  if (p === '/api/scenes/del' && req.method === 'POST') {
+    const { id } = await body(req);
+    const i = scenes.findIndex(x => x.id === id);
+    if (i < 0) return json(res, 404, { error: '场景不存在' });
+    const [removed] = scenes.splice(i, 1);
+    try { if (removed.image) { const f = path.join(DATA, dataFileName(removed.image)); if (fs.existsSync(f)) fs.unlinkSync(f); } } catch {}
+    save.scenes(); broadcast({ type: 'scenes' });
+    return json(res, 200, { scenes: scenesPublic() });
+  }
+  if (p === '/api/status/set' && req.method === 'POST') {
+    const d = await body(req);
+    applyStatus({ location: d.location, activity: d.activity, expression: d.expression, note: d.note });
+    return json(res, 200, { now: state.now, statusHistory: state.statusHistory.slice(-40) });
   }
   if (p === '/api/diary' && req.method === 'GET') return json(res, 200, diary);
   if (p === '/api/diary/generate' && req.method === 'POST') {
@@ -1893,8 +2343,96 @@ const server = http.createServer(async (req, res) => {
     const m = pushMsg('assistant', text, { type: 'gift', gift: gift.id, tone: tone.key, toneLabel: tone.label, mood: tone.mood, ...(sticker ? { sticker: sticker.file, stickerId: sticker.id } : {}), ...(img ? { image: img.file, imageId: img.id, imageLabel: img.label, imageSource: img.source } : {}) });
     return json(res, 200, { message: m, tone: tone.label, affection: Math.round(state.affection), gifts: state.gifts });
   }
+  /* ---- 完整备份（含图片/视频/语音，zip 打包） ---- */
+  if (p === '/api/backup/export' && req.method === 'GET') {
+    const zipkit = require('./core/zipkit');
+    const files = [];
+    const f = charFiles(activeId);
+    for (const k of ['character', 'look', 'chat', 'memory', 'state', 'diary', 'gallery', 'stories', 'scenes', 'card', 'worldbook']) {
+      const fp = f[k] || path.join(f.dir, k + '.json');
+      if (fs.existsSync(fp)) files.push({ name: 'character/' + k + '.json', data: fs.readFileSync(fp) });
+    }
+    const memDir = path.join(f.dir, 'mem');
+    if (fs.existsSync(memDir)) {
+      for (const fn of fs.readdirSync(memDir)) {
+        const fp = path.join(memDir, fn);
+        try { if (fs.statSync(fp).isFile()) files.push({ name: 'character/mem/' + fn, data: fs.readFileSync(fp) }); } catch {}
+      }
+    }
+    const media = new Set();
+    const addMedia = (u) => { if (!u) return; const n = dataFileName(u); if (n && fs.existsSync(path.join(DATA, n))) media.add(n); };
+    addMedia(look.avatar); addMedia(look.photo); addMedia(look.customAvatar); addMedia(look.customPhoto);
+    for (const o of (look.wardrobe || [])) addMedia(o.file);
+    for (const g of gallery) addMedia(g.file);
+    for (const sc of scenes) addMedia(sc.image);
+    for (const n of media) files.push({ name: 'media/' + n, data: fs.readFileSync(path.join(DATA, n)) });
+    if (fs.existsSync(VOICE_DIR)) {
+      for (const fn of fs.readdirSync(VOICE_DIR)) {
+        const fp = path.join(VOICE_DIR, fn);
+        try { if (fs.statSync(fp).isFile()) files.push({ name: 'voices/' + fn, data: fs.readFileSync(fp) }); } catch {}
+      }
+    }
+    const manifest = { version: 1, exportedAt: now().toISOString(), characterId: activeId, name: character.name || '', nickname: character.nickname || '', files: files.map(x => x.name) };
+    files.unshift({ name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2)) });
+    const zip = zipkit.create(files);
+    pushBackupLog({ at: now().toISOString(), kind: 'export', name: character.name || '', size: zip.length, characterId: activeId });
+    const fname = encodeURIComponent('backup-' + (character.name || 'character') + '-' + now().toISOString().slice(0, 10) + '.zip');
+    res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename*=UTF-8''${fname}`, 'Content-Length': zip.length, 'Cache-Control': 'no-store' });
+    return res.end(zip);
+  }
+  if (p === '/api/backup/import' && req.method === 'POST') {
+    const d = await body(req);
+    if (d.__tooLarge) return json(res, 413, { error: '文件太大了（上限约 60MB）' });
+    const m = /^data:application\/zip;base64,/.exec(String(d.zip || ''));
+    if (!m) return json(res, 400, { error: '需要 zip 备份文件' });
+    const zipkit = require('./core/zipkit');
+    let entries;
+    try { entries = zipkit.extract(Buffer.from(String(d.zip).split(',')[1], 'base64')); } catch (e) { return json(res, 400, { error: '备份文件损坏：' + e.message }); }
+    const manifestEntry = entries.find(e => e.name === 'manifest.json');
+    if (!manifestEntry) return json(res, 400, { error: '备份里缺少 manifest.json' });
+    let manifest;
+    try { manifest = JSON.parse(manifestEntry.data.toString('utf8')); } catch { return json(res, 400, { error: 'manifest.json 损坏' }); }
+    const mode = d.mode === 'overwrite' ? 'overwrite' : 'new';
+    for (const e of entries) {
+      if (e.name.startsWith('media/')) {
+        const fn = path.basename(e.name);
+        if (fn) fs.writeFileSync(path.join(DATA, fn), e.data);
+      } else if (e.name.startsWith('voices/')) {
+        const fn = path.basename(e.name);
+        if (fn) { fs.mkdirSync(VOICE_DIR, { recursive: true }); fs.writeFileSync(path.join(VOICE_DIR, fn), e.data); }
+      }
+    }
+    let targetId;
+    if (mode === 'overwrite') {
+      targetId = activeId;
+    } else {
+      targetId = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      index.list.push({ id: targetId, createdAt: now().toISOString() });
+      saveIndex();
+    }
+    const dir = path.join(CHAR_ROOT, targetId);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const e of entries) {
+      if (!e.name.startsWith('character/')) continue;
+      const rel = e.name.slice('character/'.length);
+      if (!rel || rel.includes('..')) continue;
+      const fp = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(fp), { recursive: true });
+      fs.writeFileSync(fp, e.data);
+    }
+    if (mode === 'overwrite') {
+      loadCharacterData(activeId);
+    } else {
+      save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery(); save.stories(); save.scenes();
+      loadCharacterData(targetId);
+    }
+    pushBackupLog({ at: now().toISOString(), kind: 'import', name: manifest.name || '', size: Number(d.size) || 0, characterId: targetId, mode });
+    broadcast({ type: 'reload' });
+    return json(res, 200, { ok: true, mode, activeId: targetId, name: manifest.name || '' });
+  }
+  if (p === '/api/backup/log' && req.method === 'GET') return json(res, 200, { log: backupLog() });
   if (p === '/api/export' && req.method === 'GET') {
-    const data = { version: 2, exportedAt: now().toISOString(), chat, memories, state, look, character, diary, config: { proactive: config.proactive, tts: config.tts, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection } };
+    const data = { version: 2, exportedAt: now().toISOString(), chat, memories, state, look, character, diary, stories, scenes, config: { proactive: config.proactive, tts: config.tts, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection } };
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="zhixia-archive.json"' });
     return res.end(JSON.stringify(data, null, 2));
   }
@@ -1907,6 +2445,8 @@ const server = http.createServer(async (req, res) => {
     if (d.look && typeof d.look === 'object') look = Object.assign({}, DEFAULT_LOOK, d.look);
     if (d.character && typeof d.character === 'object') character = Object.assign({}, DEFAULT_CHARACTER, d.character);
     if (Array.isArray(d.diary)) diary = d.diary;
+    if (Array.isArray(d.stories)) { stories = d.stories; activeStoryId = ''; delete state.activeStoryId; chat = Array.isArray(d.chat) ? d.chat : chat; }
+    if (Array.isArray(d.scenes)) { scenes = d.scenes; normalizeScenes(); }
     if (d.config && typeof d.config === 'object') {
       if (d.config.proactive) config.proactive = Object.assign(config.proactive, d.config.proactive);
       if (d.config.tts) config.tts = Object.assign(config.tts, d.config.tts);
@@ -1914,12 +2454,13 @@ const server = http.createServer(async (req, res) => {
       if (d.config.intimacyMode !== undefined) config.intimacyMode = !!d.config.intimacyMode;
       if (d.config.chatAffection) config.chatAffection = Object.assign({ enabled: true, step: 1, dailyCap: 20 }, config.chatAffection || {}, d.config.chatAffection);
     }
-    save.chat(); save.memory(); save.state(); save.look(); save.character(); save.diary(); save.config();
+    save.chat(); save.memory(); save.state(); save.look(); save.character(); save.diary(); save.config(); save.stories(); save.scenes();
     broadcast({ type: 'reload' });
     return json(res, 200, { ok: true });
   }
   if (p === '/api/chat' && req.method === 'GET') return json(res, 200, chat);
   if (p === '/api/greeting' && req.method === 'POST') {
+    if (activeStoryId) return json(res, 200, { added: false });
     const today = now().toISOString().slice(0, 10);
     const openings = (character.openings && character.openings.length ? character.openings : DEFAULT_CHARACTER.openings).filter(s => typeof s === 'string' && s.trim());
     // 每天最多一条开场白：同一天刷新页面不重复
@@ -2098,6 +2639,10 @@ const server = http.createServer(async (req, res) => {
       if (typeof c.scenario === 'string') character.scenario = c.scenario.trim().slice(0, 1000);
       if (typeof c.speechStyle === 'string') character.speechStyle = c.speechStyle.trim().slice(0, 1000);
       if (typeof c.examples === 'string') character.examples = c.examples.trim().slice(0, 4000);
+      for (const [k, n] of [['city', 20], ['timezone', 40], ['birthday', 20], ['height', 20], ['role', 40], ['relationship', 40], ['callUser', 20], ['likes', 200], ['dislikes', 200]]) {
+        if (typeof c[k] === 'string') character[k] = c[k].trim().slice(0, n);
+      }
+      if (typeof c.rules === 'string') character.rules = c.rules.trim().slice(0, 3000);
       if (Array.isArray(c.schedule)) {
         const sch = normalizeSchedule(c.schedule);
         if (sch.length) character.schedule = sch; else delete character.schedule;
@@ -2146,6 +2691,7 @@ const server = http.createServer(async (req, res) => {
     look.currentOutfit = item.id;
     look.photo = item.file;
     save.look();
+    pushStatusHistory(); save.state(); broadcast({ type: 'status' });
     broadcast({ type: 'look', look });
     return json(res, 200, { look });
   }
@@ -2248,6 +2794,56 @@ const server = http.createServer(async (req, res) => {
       return json(res, 502, { error: e.message });
     }
   }
+  /* ---- 试听台：生成记录 + 参数预设 ---- */
+  if (p === '/api/tts/clips' && req.method === 'GET') return json(res, 200, { clips: loadTtsClips() });
+  if (p === '/api/tts/clip' && req.method === 'POST') {
+    const d = await body(req);
+    const text = String(d.text || '').trim().slice(0, 300);
+    if (!text) return json(res, 400, { error: '写点要她说的内容' });
+    try {
+      const out = await synthesize(text, { voice: d.voice, rate: d.rate, pitch: d.pitch });
+      const ext = /wav/.test(out.mime) ? 'wav' : 'mp3';
+      const id = 'tc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      fs.mkdirSync(TTS_CLIPS_DIR, { recursive: true });
+      fs.writeFileSync(path.join(TTS_CLIPS_DIR, id + '.' + ext), out.audio);
+      const clip = { id, text, voice: d.voice || config.tts.voice, rate: d.rate || config.tts.rate, pitch: d.pitch || config.tts.pitch, ext, at: now().toISOString() };
+      const clips = loadTtsClips(); clips.unshift(clip); saveTtsClips(clips);
+      return json(res, 200, { clip, clips: clips.slice(0, 40) });
+    } catch (e) {
+      return json(res, 502, { error: e.message });
+    }
+  }
+  if (p.startsWith('/api/tts/clip/') && req.method === 'GET') {
+    const id = decodeURIComponent(p.slice('/api/tts/clip/'.length));
+    const clip = loadTtsClips().find(c => c.id === id);
+    if (!clip) { res.writeHead(404); return res.end('not found'); }
+    const file = path.join(TTS_CLIPS_DIR, clip.id + '.' + (clip.ext || 'mp3'));
+    if (!fs.existsSync(file)) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': clip.ext === 'wav' ? 'audio/wav' : 'audio/mpeg', 'Cache-Control': 'no-cache' });
+    return fs.createReadStream(file).pipe(res);
+  }
+  if (p === '/api/tts/clips/del' && req.method === 'POST') {
+    const { id } = await body(req);
+    const clips = loadTtsClips();
+    const c = clips.find(x => x.id === id);
+    if (!c) return json(res, 404, { error: '记录不存在' });
+    try { fs.unlinkSync(path.join(TTS_CLIPS_DIR, c.id + '.' + (c.ext || 'mp3'))); } catch {}
+    const left = clips.filter(x => x.id !== id); saveTtsClips(left);
+    return json(res, 200, { clips: left });
+  }
+  if (p === '/api/tts/presets' && req.method === 'GET') return json(res, 200, { presets: loadTtsPresets() });
+  if (p === '/api/tts/presets/save' && req.method === 'POST') {
+    const d = await body(req);
+    const name = String(d.name || '').trim().slice(0, 20) || '预设';
+    const preset = { id: 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, voice: String(d.voice || config.tts.voice), rate: String(d.rate || config.tts.rate || '+0%'), pitch: String(d.pitch || config.tts.pitch || '+0Hz'), text: String(d.text || '').slice(0, 300), at: now().toISOString() };
+    const presets = loadTtsPresets(); presets.unshift(preset); saveTtsPresets(presets);
+    return json(res, 200, { preset, presets: presets.slice(0, 30) });
+  }
+  if (p === '/api/tts/presets/del' && req.method === 'POST') {
+    const { id } = await body(req);
+    const left = loadTtsPresets().filter(x => x.id !== id); saveTtsPresets(left);
+    return json(res, 200, { presets: left });
+  }
   if (p === '/api/tts' && req.method === 'POST') {
     const { text } = await body(req);
     if (!text) return json(res, 400, { error: 'empty' });
@@ -2337,10 +2933,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/api/clear/chat') { chat = []; save.chat(); broadcast({ type: 'chat' }); return json(res, 200, { ok: true }); }
   if (p === '/api/clear/all') {
-    chat = []; memories = []; diary = [];
-    state = { affection: 20, mood: '平静', lastProactive: {}, nudged: false, lastOpen: {}, metAt: new Date().toISOString(), emotion: { valence: 0.2, arousal: 0.3, updatedAt: new Date().toISOString() }, followups: [], gifts: [], milestones: [], lastDiaryDate: '' };
+    chat = []; memories = []; diary = []; stories = []; activeStoryId = ''; scenes = [];
+    state = { affection: 20, mood: '平静', lastProactive: {}, nudged: false, lastOpen: {}, metAt: new Date().toISOString(), emotion: { valence: 0.2, arousal: 0.3, updatedAt: new Date().toISOString() }, followups: [], gifts: [], milestones: [], lastDiaryDate: '', now: { location: '', activity: '', expression: '', note: '', at: '' }, statusHistory: [] };
     look = Object.assign({}, DEFAULT_LOOK, { wardrobe: DEFAULT_WARDROBE.slice(), currentOutfit: 'cafe' });
-    save.chat(); save.memory(); save.state(); save.look(); save.diary();
+    save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.stories(); save.scenes();
     return json(res, 200, { ok: true });
   }
 

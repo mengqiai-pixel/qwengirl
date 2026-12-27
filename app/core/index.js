@@ -153,6 +153,15 @@ function characterBlock(character = {}) {
   if (personality) lines.push('- 性格：' + personality);
   if (scenario) lines.push('- 场景与背景：' + scenario);
   if (speechStyle) lines.push('- 说话风格：' + speechStyle);
+  const extra = [
+    ['身份', c.role], ['与对方的关系', c.relationship], ['怎么称呼对方', c.callUser],
+    ['生日', c.birthday], ['身高', c.height], ['所在城市', c.city],
+    ['喜好', c.likes], ['忌讳', c.dislikes],
+  ];
+  for (const [label, val] of extra) {
+    const v = fillMacros(val, nick).trim();
+    if (v) lines.push(`- ${label}：${v}`);
+  }
   const examples = String(c.examples || '').trim();
   let block = lines.length ? '【角色档案】\n' + lines.join('\n') : '';
   if (examples) {
@@ -194,6 +203,9 @@ async function buildSystem(opts = {}) {
     stateLines: opts.stateLines || [],
     stickers: opts.stickers || [],
     images: opts.images || [],
+    scenes: opts.scenes || [],
+    rules: fillMacros(character.rules || '', character.nickname || character.name || '她'),
+    story: opts.story || '',
     intimacyMode: !!opts.intimacyMode,
     proactiveReason: opts.proactiveReason || '',
     budget: cfg.systemBudget || 9000,

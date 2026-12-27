@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <title>AI 女友</title>
 <link rel="icon" href="/images/avatar.jpg">
-<link rel="stylesheet" href="/style.css?v=20261228">
+<link rel="stylesheet" href="/style.css?v=20261235">
 </head>
 <body>
 <header>
@@ -26,6 +26,7 @@
     <button id="btnLookMobile" class="mob-only" title="形象与衣橱">👗</button>
     <button id="btnMemMobile" class="mob-only" title="记忆与日记">🧠</button>
     <button id="btnGift" title="送她一份礼物">🎁<span class="lbl"> 礼物</span></button>
+    <button id="btnStories" title="故事空间（平行剧情支线）">📖<span class="lbl"> 故事</span></button>
     <button id="btnDiary" title="看她写的日记">📔<span class="lbl"> 日记</span></button>
     <button id="btnTts" title="自动朗读她的话">🔇<span class="lbl"> 语音</span></button>
     <button id="btnTheme" title="切换深色/浅色">🌙</button>
@@ -53,6 +54,7 @@
       <button id="btnAvatarUp">换头像</button>
       <button id="btnPhotoUp">换形象照</button>
       <button id="btnGallery">📷 相册</button>
+      <button id="btnNow">🕰 此刻的她</button>
     </div>
     <input type="file" id="imgPick" accept="image/*,video/*" hidden>
     <input type="file" id="outfitFile" accept="image/*,video/*" hidden>
@@ -66,6 +68,7 @@
       <div class="mood-chip" id="mobMoodChip" hidden></div>
       <div class="outfit-chip" id="mobOutfitChip" hidden></div>
     </div>
+    <div id="storyBanner" class="story-banner" hidden></div>
     <div id="log"></div>
     <div class="sticker-panel" id="stickerPanel" hidden>
       <div class="sticker-head">
@@ -162,6 +165,13 @@
           <button type="button" id="btnClearChat" class="small">清空聊天记录</button>
         </div>
         <p class="hint">存档包含对话、记忆、好感度、衣橱、日记等（不含 API Key）。</p>
+        <h3>完整备份（含图片 / 视频 / 语音）</h3>
+        <div class="row">
+          <button type="button" id="btnBackupExport" class="small">⬇ 导出完整备份（zip）</button>
+          <button type="button" id="btnBackupImport" class="small">⬆ 导入完整备份</button>
+          <input type="file" id="backupFile" accept=".zip,application/zip" hidden>
+        </div>
+        <p class="hint" id="backupHint">把角色资料、聊天、记忆、相册、衣橱、场景、语音参考音频打包成一个 zip 下载；导入时可以选择覆盖当前角色或新建一个角色。</p>
         <div class="row" style="margin-top:8px">
           <label class="grow">访问密码（远程访问用，留空=不修改）<input id="cfgAccessPw" type="password" autocomplete="new-password" placeholder="未设置"></label>
           <button type="button" id="btnClearAccessPw" class="small ghost">清除密码</button>
@@ -184,6 +194,15 @@
           <button type="button" id="btnVoicePreview" class="small">▶ 试听</button>
         </div>
         <p class="hint">Edge 神经语音有 14 种中文音色（含方言、港台、男声），另有百度、谷歌两个免费引擎兜底。语速/音调对百度、谷歌引擎不生效。</p>
+        <h3>试听台</h3>
+        <label>让她说 <textarea id="ttsText" rows="2" maxlength="300" placeholder="写一句想听她说的话，比如：你怎么才回来啊。"></textarea></label>
+        <div class="row" style="margin:2px 0 6px">
+          <button type="button" id="btnTtsGen" class="small primary">🎙 生成语音</button>
+          <button type="button" id="btnTtsPresetSave" class="small">💾 存为预设</button>
+        </div>
+        <audio id="ttsPlayer" controls hidden style="width:100%;margin:4px 0 6px"></audio>
+        <div id="ttsPresetList" class="tts-list"></div>
+        <div id="ttsClipList" class="tts-list"></div>
         <h3>自定义声音（上传音频克隆）</h3>
         <div id="customVoiceList" class="cv-list"></div>
         <label>声音名字 <input id="voiceName" type="text" placeholder="例如：我的声音 / 她的原声" maxlength="20"></label>
@@ -207,6 +226,33 @@
         <label>场景与背景（你们的关系、常待的地方、当前处境）<textarea id="cfgScenario" rows="2" maxlength="1000"></textarea></label>
         <label>说话风格（句子长短、口头禅、语气、称呼习惯）<textarea id="cfgSpeech" rows="2" maxlength="1000"></textarea></label>
         <label>对话示例（学语气用，一行一句；可用 {{user}} 和 {{char}} 占位）<textarea id="cfgExamples" rows="4" maxlength="4000" placeholder="对方：今天好累啊&#10;她：那就别硬撑了，过来坐会儿。"></textarea></label>
+        <div class="row">
+          <label class="grow">身份 / 职业 <input id="cfgRole" maxlength="40" placeholder="比如：咖啡店店长"></label>
+          <label class="grow">与你的关系 <input id="cfgRelation" maxlength="40" placeholder="比如：恋人"></label>
+        </div>
+        <div class="row">
+          <label class="grow">怎么称呼你 <input id="cfgCallUser" maxlength="20" placeholder="比如：你 / 阿野"></label>
+          <label class="grow">生日 <input id="cfgBirthday" maxlength="20" placeholder="比如：3月12日"></label>
+          <label class="grow">身高 <input id="cfgHeight" maxlength="20" placeholder="比如：165cm"></label>
+        </div>
+        <div class="row">
+          <label class="grow">所在城市 <input id="cfgCity" maxlength="20" placeholder="比如：杭州"></label>
+          <label class="grow">时区 <input id="cfgTimezone" maxlength="40" list="tzList" placeholder="Asia/Shanghai"></label>
+        </div>
+        <datalist id="tzList">
+          <option value="Asia/Shanghai"></option><option value="Asia/Hong_Kong"></option><option value="Asia/Taipei"></option>
+          <option value="Asia/Tokyo"></option><option value="Asia/Seoul"></option><option value="Asia/Singapore"></option>
+          <option value="Europe/London"></option><option value="Europe/Paris"></option><option value="America/New_York"></option>
+          <option value="America/Los_Angeles"></option><option value="Australia/Sydney"></option><option value="UTC"></option>
+        </datalist>
+        <label>喜好 <textarea id="cfgLikes" rows="2" maxlength="200" placeholder="她喜欢的东西（可选）"></textarea></label>
+        <label>忌讳 <textarea id="cfgDislikes" rows="2" maxlength="200" placeholder="她不喜欢 / 不能碰的（可选）"></textarea></label>
+        <label>相处规则（可选，会作为「相处规则」块注入提示词，可用 {{char}} / {{user}} 占位）
+          <textarea id="cfgRules" rows="4" maxlength="3000" placeholder="比如：称呼我「你」；说话简短自然；不主动提工作；……"></textarea>
+        </label>
+        <div class="row" style="margin:2px 0 6px">
+          <button type="button" id="btnRulesTemplate" class="small">📋 套用相处规则模板</button>
+        </div>
         <div class="row" style="margin:2px 0 6px">
           <button type="button" id="btnOpenBook" class="small">📖 角色书（世界书）</button>
           <button type="button" id="btnOpenCard" class="small">🎭 角色卡（说话方式）</button>
@@ -350,12 +396,156 @@
 <dialog id="dlgGallery">
   <form method="dialog" class="dlg">
     <h2>相册</h2>
-    <p class="hint" style="margin:0 0 10px">这里放你想让她发给你的照片（自拍、日常照等）。聊天时你让她「发张照片」，或者她自己想给你看时，会从相册和图片造型里挑一张发过来；点照片可以看大图。</p>
+    <p class="hint" style="margin:0 0 10px">这里放你想让她发给你的照片（自拍、日常照等）。聊天时你让她「发张照片」，或者她自己想给你看时，会从相册和图片造型里挑一张发过来；点照片可以看大图（支持缩放）。</p>
+    <div id="galleryCover" class="gallery-cover" hidden></div>
+    <div class="gallery-stats" id="galleryStats"></div>
+    <div class="gallery-toolbar">
+      <input type="text" id="gallerySearch" class="gallery-search" placeholder="搜索名字 / 说明">
+      <div class="gallery-filters" id="galleryFilters"></div>
+    </div>
+    <div class="gallery-batch" id="galleryBatch" hidden>
+      <span id="galleryBatchInfo"></span>
+      <button type="button" id="btnGalleryFav" class="small">♥ 收藏</button>
+      <button type="button" id="btnGalleryTrash" class="small">移到回收站</button>
+      <button type="button" id="btnGalleryRestore" class="small">恢复</button>
+      <button type="button" id="btnGalleryPurge" class="small">彻底删除</button>
+      <button type="button" id="btnGalleryCancelSel" class="small ghost">取消选择</button>
+    </div>
     <div id="galleryGrid" class="gallery-grid"></div>
     <input type="file" id="galleryFile" accept="image/*" multiple hidden>
     <div class="dlg-ops">
       <button type="button" id="btnGalleryAdd" class="primary">＋ 上传照片</button>
+      <button type="button" id="btnGallerySelect" class="ghost">选择</button>
       <button type="button" id="btnGalleryClose" class="ghost">关闭</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 此刻的她：当前状态 + 状态足迹 + 场景库 -->
+<dialog id="dlgNow">
+  <form method="dialog" class="dlg">
+    <h2>此刻的她</h2>
+    <p class="hint" style="margin:0 0 10px">她现在在哪、在做什么、什么表情。聊天里场景或活动变化时她会自己更新，也可以手动改；每次变化都会记进下面的状态足迹。</p>
+    <div id="nowCard" class="now-card"></div>
+    <div class="now-edit" id="nowEdit" hidden>
+      <div class="dlg-grid">
+        <div class="col">
+          <label>地点 <input type="text" id="nowLocation" maxlength="40" list="sceneNames" placeholder="比如：咖啡店"></label>
+          <datalist id="sceneNames"></datalist>
+          <label>在做什么 <input type="text" id="nowActivity" maxlength="60" placeholder="比如：擦杯子、准备打烊"></label>
+        </div>
+        <div class="col">
+          <label>表情 <input type="text" id="nowExpression" maxlength="20" placeholder="比如：微笑、有点困"></label>
+          <label>备注 <input type="text" id="nowNote" maxlength="120" placeholder="可选"></label>
+        </div>
+      </div>
+      <div class="dlg-ops" style="margin-top:6px">
+        <button type="button" id="btnNowSave" class="primary small">保存状态</button>
+        <button type="button" id="btnNowCancel" class="ghost small">取消</button>
+      </div>
+    </div>
+    <h3>状态足迹</h3>
+    <div id="statusHistory" class="status-history"></div>
+    <h3>场景库</h3>
+    <div id="sceneList" class="scene-list"></div>
+    <div class="scene-add" id="sceneAdd" hidden>
+      <div class="dlg-grid">
+        <div class="col">
+          <label>场景名 <input type="text" id="scName" maxlength="30" placeholder="比如：咖啡店"></label>
+          <label>分类 <select id="scCategory"></select></label>
+        </div>
+        <div class="col">
+          <label>描述 <textarea id="scDesc" rows="2" maxlength="300" placeholder="家具、光线、窗外景色，越具体她越像真的在那个地方"></textarea></label>
+          <label>场景图（可选） <input type="file" id="scImage" accept="image/*"></label>
+        </div>
+      </div>
+      <div class="dlg-ops" style="margin-top:6px">
+        <button type="button" id="btnSceneSave" class="primary small">保存场景</button>
+        <button type="button" id="btnSceneCancel" class="ghost small">取消</button>
+      </div>
+    </div>
+    <div class="dlg-ops">
+      <button type="button" id="btnSceneAdd" class="primary">＋ 添加场景</button>
+      <button type="button" id="btnNowClose" class="ghost">关闭</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 编辑照片信息 -->
+<dialog id="dlgGalleryEdit">
+  <form method="dialog" class="dlg" style="max-width:420px">
+    <h2>编辑照片</h2>
+    <label>名字 <input type="text" id="geLabel" maxlength="20" placeholder="比如：自拍、海边、今天穿的"></label>
+    <label>说明（她会知道这张是什么，可留空） <textarea id="geDesc" rows="2" maxlength="120"></textarea></label>
+    <label>分类 <select id="geCategory"></select></label>
+    <div class="dlg-ops">
+      <button type="button" id="btnGeSave" class="primary">保存</button>
+      <button type="button" id="btnGeCancel" class="ghost">取消</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 故事空间（故事支线） -->
+<dialog id="dlgStories">
+  <form method="dialog" class="dlg">
+    <h2>故事空间</h2>
+    <p class="hint" style="margin:0 0 10px">给角色开一段独立于主线的故事支线：写清地点、时间、穿着、氛围和开场白，点「开启这条支线」就会进入一段单独的聊天，不影响主线。</p>
+    <div id="storyActiveBar" class="story-active" hidden></div>
+    <div class="story-toolbar">
+      <div class="story-filters" id="storyFilters"></div>
+      <div class="story-tools">
+        <button type="button" id="btnStoryNew" class="primary small">＋ 新建支线</button>
+        <button type="button" id="btnStoryDraft" class="small">✨ 让 AI 帮我想一条</button>
+      </div>
+    </div>
+    <div id="storyDraftRow" class="story-draft" hidden>
+      <input type="text" id="storyDraftInput" maxlength="200" placeholder="一句话灵感，比如：下雨天她来公司接我">
+      <button type="button" id="btnStoryDraftGo" class="small primary">拟一条</button>
+    </div>
+    <div id="storyList" class="story-list"></div>
+    <div class="dlg-ops">
+      <button type="button" id="btnStoriesClose" class="ghost">关闭</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 新建 / 编辑故事支线 -->
+<dialog id="dlgStoryEdit">
+  <form method="dialog" class="dlg">
+    <h2 id="storyEditTitle">新建故事支线</h2>
+    <div class="dlg-grid">
+      <div class="col">
+        <label>支线名字 <input type="text" id="stTitle" maxlength="60" placeholder="比如：雨夜重逢"></label>
+        <label>地点 <input type="text" id="stScene" maxlength="60" placeholder="比如：老城区的咖啡店"></label>
+        <label>时间 <input type="text" id="stTime" maxlength="60" placeholder="比如：周五晚上九点"></label>
+        <label>她的穿着 <input type="text" id="stOutfit" maxlength="120" placeholder="比如：雨天风衣"></label>
+        <label>氛围 <input type="text" id="stMood" maxlength="40" placeholder="比如：暧昧、安静"></label>
+        <label>标签（逗号分隔） <input type="text" id="stTags" maxlength="120" placeholder="比如：重逢, 雨夜"></label>
+      </div>
+      <div class="col">
+        <label>故事设定 <textarea id="stSetting" rows="3" maxlength="600" placeholder="这段故事发生在什么情况下"></textarea></label>
+        <label>开场白（开启支线时她说的第一句话） <textarea id="stOpening" rows="3" maxlength="600" placeholder="比如：（推开门，抖了抖伞上的水）……你怎么来了。"></textarea></label>
+        <label>偏好 <textarea id="stPreferences" rows="2" maxlength="300" placeholder="希望她在这段故事里怎么表现"></textarea></label>
+        <label>状态 <select id="stStatus"></select></label>
+      </div>
+    </div>
+    <div class="story-tpl" id="storyTplRow"></div>
+    <div class="dlg-ops">
+      <button type="button" id="btnStorySave" class="primary">保存</button>
+      <button type="button" id="btnStoryCancel" class="ghost">取消</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 导入完整备份：选择方式 -->
+<dialog id="dlgBackupImport">
+  <form method="dialog" class="dlg" style="max-width:440px">
+    <h2>导入完整备份</h2>
+    <p class="hint" id="backupImportInfo" style="margin:0 0 10px"></p>
+    <div class="dlg-ops">
+      <button type="button" id="btnBackupOverwrite" class="small">覆盖当前角色</button>
+      <button type="button" id="btnBackupNew" class="small primary">导入为新角色</button>
+      <button type="button" id="btnBackupCancel" class="ghost small">取消</button>
     </div>
   </form>
 </dialog>
@@ -392,7 +582,7 @@
   </form>
 </dialog>
 
-<script src="/app.js?v=20261228"></script>
+<script src="/app.js?v=20261235"></script>
 <script>
 (function () {
   function check() {

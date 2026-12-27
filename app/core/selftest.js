@@ -128,6 +128,8 @@ const fakeLLM = async (messages) => {
   ok('角色档案块拼装正确', pb.includes('外冷内热') && pb.includes('老城区咖啡店') && pb.includes('夏夏：在。'));
   const built2 = promptkit.build({ persona: '你是林知夏。', profileBlock: pb, worldbookBeforeBlock: mb.beforeBlock, worldbookBlock: m1.block, budget: 9000 });
   ok('档案块紧跟人设、前置世界书在最前', built2.system.indexOf('下雨天') < built2.system.indexOf('你是林知夏') && built2.system.indexOf('你是林知夏') < built2.system.indexOf('老城区咖啡店'));
+  const built3 = promptkit.build({ persona: '你是林知夏。', story: '【故事支线：雨夜重逢】\n- 地点：老城区的咖啡店', budget: 9000 });
+  ok('故事支线设定会注入提示词', built3.system.includes('【故事支线：雨夜重逢】') && built3.blocks.some(b => b.name === 'story'));
 
   console.log('\n[6] 输出契约');
   const good = outputkit.parse('嗯，路上慢点。\n{"affection_delta":1,"mood":"温柔","sticker":"hug"}', { stickerIds: ['hug'] });
@@ -144,6 +146,8 @@ const fakeLLM = async (messages) => {
   ok('图片字段能解析并在清单内', img.text === '看，今天穿的是这条。' && img.meta.image === 'o:gold' && !img.issues.some(x => x.includes('image')));
   const imgBad = outputkit.parse('给你看。\n{"affection_delta":0,"mood":"平静","image":"o:nope"}', { imageIds: ['o:gold'] });
   ok('清单外的图片被识别并兜住', imgBad.text === '给你看。' && imgBad.meta.image === undefined && imgBad.issues.some(x => x.includes('image 不在清单里')));
+  const stMeta = outputkit.parse('（把杯子放下）好。\n{"affection_delta":0,"mood":"平静","status":{"location":"咖啡店","activity":"擦杯子","expression":"微笑"}}');
+  ok('status 字段能解析', stMeta.text === '（把杯子放下）好。' && stMeta.meta && stMeta.meta.status && stMeta.meta.status.location === '咖啡店' && stMeta.meta.status.activity === '擦杯子');
 
   console.log('\n[7] 诊断落盘');
   const diag = require('./diag');

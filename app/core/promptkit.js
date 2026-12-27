@@ -20,8 +20,9 @@
 const CONTRACT = `【输出格式】
 - 正常用中文口语回复，像微信聊天，一般 1~3 句；不要旁白式长段独白，不要每句都端着。
 - 回复的最后，单独另起一行输出一行 JSON（不要用代码块包裹，不要加解释）：
-{"affection_delta": 整数, "mood": "2-4个字的心情词", "sticker": "表情包id或null", "image": "图片id或null"}
+{"affection_delta": 整数, "mood": "2-4个字的心情词", "sticker": "表情包id或null", "image": "图片id或null", "status": {"location":"地点","activity":"在做什么","expression":"表情"} 或 null}
 - affection_delta 取 -2 到 3：真诚关心/被说到心里 +1~2，明显冒犯 -1~2，普通聊天 0。
+- status 只在场景/活动/表情发生变化时填（比如换了地方、开始做别的事、表情明显变化），没变化就填 null；location 尽量用下面「可用的地点」里的名字。
 - 末尾不要写 shy、love、hug、happy 这类英文单词标签，那不属于约定格式；表情包只填上一行 JSON 里的 sticker 字段。
 - 这一行 JSON 只是给你记状态用的，绝不能出现在台词里，也不要向对方解释它。`;
 
@@ -52,6 +53,12 @@ function build(opts = {}) {
   const stateLines = Array.isArray(opts.stateLines) ? opts.stateLines.filter(Boolean) : [];
   if (stateLines.length) push('state', '【当前状态】\n' + stateLines.map(s => '- ' + s).join('\n'), 60);
 
+  push('story', opts.story, 70);
+
+  if (opts.rules && String(opts.rules).trim()) {
+    push('rules', '【相处规则（对方给你定的，优先遵守）】\n' + String(opts.rules).trim(), 50);
+  }
+
   if (opts.intimacyMode) {
     push('intimacy', '【亲密模式（已开启）】你们是成年人之间的亲密关系：亲密话题上不回避、不用省略号含糊带过，用自然口语说欲望和感受，可以写身体细节，保持你的人设与说话习惯。对方说停或不舒服就立刻停下并照顾对方；对方没主动时不要强行把话题带偏。', 45);
   }
@@ -62,6 +69,9 @@ function build(opts = {}) {
   }
   if (Array.isArray(opts.images) && opts.images.length) {
     contract += '\n- 可发送的图片 id：' + opts.images.join('、') + '（对方要照片、想看你穿什么、或你想给他看时，可以发一张；不是每条都发，一次最多一张；不想发就填 null）。';
+  }
+  if (Array.isArray(opts.scenes) && opts.scenes.length) {
+    contract += '\n- 可用的地点（场景）：' + opts.scenes.join('、') + '（status.location 尽量从这里选）。';
   }
   push('contract', contract, 95);
 

@@ -41,7 +41,7 @@ function lastTagLine(s) {
     if (cand.length > 500) continue;
     try {
       const o = JSON.parse(cand);
-      if (o && typeof o === 'object' && (o.affection_delta !== undefined || o.mood !== undefined || o.sticker !== undefined || o.image !== undefined)) {
+      if (o && typeof o === 'object' && (o.affection_delta !== undefined || o.mood !== undefined || o.sticker !== undefined || o.image !== undefined || o.status !== undefined)) {
         return { obj: o, start, end: end + 1 };
       }
     } catch {}
@@ -74,6 +74,19 @@ function normalizeMeta(o, stickerIds, imageIds) {
     else if (!imageIds || imageIds.includes(s)) meta.image = s;
     else issues.push('image 不在清单里：' + s);
   }
+  if (o.status !== undefined) {
+    if (o.status === null || o.status === 'null' || o.status === 'none' || o.status === '') meta.status = null;
+    else if (o.status && typeof o.status === 'object') {
+      const st = {};
+      for (const k of ['location', 'activity', 'expression']) {
+        if (o.status[k] !== undefined && o.status[k] !== null) {
+          const v = String(o.status[k]).trim().slice(0, 40);
+          if (v) st[k] = v;
+        }
+      }
+      meta.status = Object.keys(st).length ? st : null;
+    } else issues.push('status 格式不对');
+  }
   return { meta, issues };
 }
 
@@ -97,7 +110,7 @@ function parse(raw, opts = {}) {
   if (lastLine.startsWith('{') && lastLine.endsWith('}')) {
     try {
       const o = JSON.parse(lastLine);
-      if (o && typeof o === 'object' && (o.affection_delta !== undefined || o.mood !== undefined || o.sticker !== undefined || o.image !== undefined)) {
+      if (o && typeof o === 'object' && (o.affection_delta !== undefined || o.mood !== undefined || o.sticker !== undefined || o.image !== undefined || o.status !== undefined)) {
         const r = normalizeMeta(o, stickerIds, imageIds);
         meta = r.meta;
         issues.push(...r.issues);
@@ -149,7 +162,7 @@ function repairMessages(originalMessages, raw, issues = []) {
     {
       role: 'user',
       content: '（系统提示，不是对方说的话）你上一条回复不符合输出契约：' + why +
-        '。请重发一次：正文用中文口语，最后单独一行输出 {"affection_delta":整数-2到3,"mood":"2-4字","sticker":"表情包id或null","image":"图片id或null"}，' +
+        '。请重发一次：正文用中文口语，最后单独一行输出 {"affection_delta":整数-2到3,"mood":"2-4字","sticker":"表情包id或null","image":"图片id或null","status":{"location":"地点","activity":"在做什么","expression":"表情"}或null}，' +
         '不要解释、不要代码块、不要重复刚才的内容。',
     },
   ];

@@ -67,6 +67,10 @@ function renderAll() {
   renderMems();
   renderFollowups();
   renderDiary();
+  renderStories();
+  renderStoryBanner();
+  renderNow();
+  renderScenes();
   $('btnTts').classList.toggle('on', ttsAuto);
   $('btnTts').innerHTML = (ttsAuto ? '🔊' : '🔇') + '<span class="lbl"> 语音</span>';
 }
@@ -264,56 +268,501 @@ async function wearOutfit(id) {
 initWardrobeDrag();
 
 /* ---------- 相册（她会从相册和图片造型里挑图发给你） ---------- */
+const GALLERY_CATS = { daily: '日常', out: '外出', mall: '商场试衣', full: '全身', work: '职场', portrait: '人物写真', closeup: '特写' };
+let galleryFilter = 'all';
+let galleryQuery = '';
+let gallerySelectMode = false;
+let gallerySelected = new Set();
+let galleryEditId = '';
+
+function galleryCatOf(g) { return GALLERY_CATS[g.category] ? g.category : 'daily'; }
+function galleryVisible() {
+  const all = S.gallery || [];
+  const active = all.filter(g => !g.trashedAt);
+  const trashed = all.filter(g => g.trashedAt);
+  const q = galleryQuery.trim().toLowerCase();
+  let list;
+  if (galleryFilter === 'trash') list = trashed.slice();
+  else if (galleryFilter === 'fav') list = active.filter(g => g.favorite);
+  else if (galleryFilter === 'all') list = active.slice();
+  else list = active.filter(g => galleryCatOf(g) === galleryFilter);
+  if (q) list = list.filter(g => ((g.label || '') + ' ' + (g.desc || '')).toLowerCase().includes(q));
+  if (galleryFilter === 'trash') list.sort((a, b) => String(b.trashedAt || '').localeCompare(String(a.trashedAt || '')));
+  else list.sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  return { all, active, trashed, list };
+}
 function renderGallery() {
   const grid = $('galleryGrid');
   if (!grid) return;
+  const { active, trashed, list } = galleryVisible();
+  const favCount = active.filter(g => g.favorite).length;
+  const cover = active.find(g => g.cover);
+  const coverBox = $('galleryCover');
+  if (coverBox) {
+    if (cover) {
+      coverBox.hidden = false;
+      coverBox.innerHTML = `<img src="${cover.file}" alt="${esc(cover.label || '封面')}" loading="lazy"><div class="gc-label">封面 · ${esc(cover.label || '照片')}</div>`;
+      coverBox.querySelector('img').onclick = () => openImageViewer(cover.file, cover.label);
+    } else { coverBox.hidden = true; coverBox.innerHTML = ''; }
+  }
+  const stats = $('galleryStats');
+  if (stats) stats.textContent = `${active.length} 张照片 · ♥ ${favCount} 件最爱 · 回收站 ${trashed.length}${cover ? ' · 封面：' + (cover.label || '照片') : ' · 还没设封面'}`;
+  const fbox = $('galleryFilters');
+  if (fbox) {
+    const cats = Object.keys(GALLERY_CATS).filter(k => active.some(g => galleryCatOf(g) === k));
+    const defs = [['all', '全部', active.length], ['fav', '♥ 最爱', favCount], ['trash', '回收站', trashed.length]].concat(cats.map(k => [k, GALLERY_CATS[k], active.filter(g => galleryCatOf(g) === k).length]));
+    fbox.innerHTML = '';
+    defs.forEach(([k, label, n]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = galleryFilter === k ? 'on' : '';
+      b.textContent = `${label} ${n}`;
+      b.onclick = () => { galleryFilter = k; gallerySelected.clear(); renderGallery(); };
+      fbox.appendChild(b);
+    });
+  }
+  const inTrash = galleryFilter === 'trash';
+  const batch = $('galleryBatch');
+  if (batch) {
+    batch.hidden = !gallerySelectMode;
+    if (gallerySelectMode) {
+      $('galleryBatchInfo').textContent = `已选 ${gallerySelected.size} 张`;
+      $('btnGalleryFav').hidden = inTrash;
+      $('btnGalleryTrash').hidden = inTrash;
+      $('btnGalleryRestore').hidden = !inTrash;
+      $('btnGalleryPurge').hidden = !inTrash;
+    }
+  }
+  const selBtn = $('btnGallerySelect');
+  if (selBtn) selBtn.textContent = gallerySelectMode ? '完成选择' : '选择';
   grid.innerHTML = '';
-  const list = S.gallery || [];
   if (!list.length) {
-    grid.innerHTML = '<p class="hint" style="margin:4px 0">还没有照片，点下面「上传照片」加几张吧。</p>';
+    grid.innerHTML = `<p class="hint" style="margin:4px 0">${inTrash ? '回收站是空的。' : (galleryQuery ? '没有找到匹配的照片。' : '还没有照片，点下面「上传照片」加几张吧。')}</p>`;
     return;
   }
   list.forEach(g => {
     const d = document.createElement('div');
-    d.className = 'gallery-item';
-    d.innerHTML = `<img src="${g.file}" alt="${esc(g.label || '照片')}" loading="lazy"><div class="g-label">${esc(g.label || '照片')}</div><button class="g-edit" title="编辑名字和说明">✎</button><button class="g-del" title="删除">✕</button>`;
-    d.querySelector('img').onclick = () => openImageViewer(g.file, g.label);
-    d.querySelector('.g-edit').onclick = async e => {
-      e.stopPropagation();
-      const label = prompt('照片名字（比如：自拍、海边、今天穿的）', g.label || '');
-      if (label === null) return;
-      const desc = prompt('照片说明（她会知道这张是什么，可留空）', g.desc || '');
-      if (desc === null) return;
-      const r = await fetch('/api/gallery/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: g.id, label, desc }) });
-      const j = await r.json();
-      if (j.images) { S.gallery = j.images; renderGallery(); }
+    d.className = 'gallery-item' + (gallerySelected.has(g.id) ? ' sel' : '') + (inTrash ? ' trash' : '');
+    const badges = [];
+    if (g.favorite) badges.push('<span class="g-badge fav">♥</span>');
+    if (g.cover) badges.push('<span class="g-badge cover">封面</span>');
+    const ops = gallerySelectMode ? '' : (inTrash
+      ? '<button type="button" class="g-edit" title="编辑">✎</button><button type="button" class="g-restore" title="恢复">↩</button><button type="button" class="g-purge" title="彻底删除">✕</button>'
+      : `<button type="button" class="g-edit" title="编辑">✎</button><button type="button" class="g-fav" title="收藏">${g.favorite ? '♥' : '♡'}</button><button type="button" class="g-cover" title="设为封面">🖼</button><button type="button" class="g-del" title="移到回收站">✕</button>`);
+    d.innerHTML = `<img src="${g.file}" alt="${esc(g.label || '照片')}" loading="lazy">
+      ${gallerySelectMode ? `<span class="g-check">${gallerySelected.has(g.id) ? '✓' : ''}</span>` : ''}
+      <div class="g-badges">${badges.join('')}</div>
+      <div class="g-label">${esc(g.label || '照片')}<span class="g-cat">${esc(GALLERY_CATS[galleryCatOf(g)] || '日常')}</span></div>
+      ${ops}`;
+    d.querySelector('img').onclick = () => {
+      if (gallerySelectMode) { toggleGallerySel(g.id); return; }
+      openImageViewer(g.file, g.label);
     };
-    d.querySelector('.g-del').onclick = async e => {
+    const chk = d.querySelector('.g-check');
+    if (chk) chk.onclick = e => { e.stopPropagation(); toggleGallerySel(g.id); };
+    const edit = d.querySelector('.g-edit');
+    if (edit) edit.onclick = e => { e.stopPropagation(); openGalleryEdit(g); };
+    const fav = d.querySelector('.g-fav');
+    if (fav) fav.onclick = async e => { e.stopPropagation(); await galleryPost('/api/gallery/favorite', { id: g.id }); };
+    const cov = d.querySelector('.g-cover');
+    if (cov) cov.onclick = async e => { e.stopPropagation(); await galleryPost('/api/gallery/cover', { id: g.id }); };
+    const del = d.querySelector('.g-del');
+    if (del) del.onclick = async e => { e.stopPropagation(); await galleryPost('/api/gallery/del', { id: g.id }); };
+    const res = d.querySelector('.g-restore');
+    if (res) res.onclick = async e => { e.stopPropagation(); await galleryPost('/api/gallery/restore', { id: g.id }); };
+    const pur = d.querySelector('.g-purge');
+    if (pur) pur.onclick = async e => {
       e.stopPropagation();
-      if (!confirm(`删除照片「${g.label || '照片'}」？`)) return;
-      const r = await fetch('/api/gallery/del', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: g.id }) });
-      const j = await r.json();
-      if (j.images) { S.gallery = j.images; renderGallery(); }
+      if (!confirm(`彻底删除「${g.label || '照片'}」？删了就找不回来了。`)) return;
+      await galleryPost('/api/gallery/purge', { id: g.id });
     };
     grid.appendChild(d);
   });
 }
-if ($('btnGallery')) $('btnGallery').onclick = () => { renderGallery(); $('dlgGallery').showModal(); };
+function toggleGallerySel(id) {
+  if (gallerySelected.has(id)) gallerySelected.delete(id); else gallerySelected.add(id);
+  renderGallery();
+}
+async function galleryPost(url, payload) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '操作失败'); return null; }
+  if (j.images) S.gallery = j.images;
+  renderGallery();
+  return j;
+}
+function openGalleryEdit(g) {
+  galleryEditId = g.id;
+  $('geLabel').value = g.label || '';
+  $('geDesc').value = g.desc || '';
+  const sel = $('geCategory');
+  sel.innerHTML = Object.entries(GALLERY_CATS).map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
+  sel.value = galleryCatOf(g);
+  $('dlgGalleryEdit').showModal();
+}
+if ($('btnGallery')) $('btnGallery').onclick = () => {
+  galleryFilter = 'all'; galleryQuery = ''; gallerySelectMode = false; gallerySelected.clear();
+  if ($('gallerySearch')) $('gallerySearch').value = '';
+  renderGallery(); $('dlgGallery').showModal();
+};
 if ($('btnGalleryClose')) $('btnGalleryClose').onclick = () => $('dlgGallery').close();
 if ($('btnGalleryAdd')) $('btnGalleryAdd').onclick = () => $('galleryFile').click();
+if ($('btnGallerySelect')) $('btnGallerySelect').onclick = () => { gallerySelectMode = !gallerySelectMode; gallerySelected.clear(); renderGallery(); };
+if ($('btnGalleryCancelSel')) $('btnGalleryCancelSel').onclick = () => { gallerySelectMode = false; gallerySelected.clear(); renderGallery(); };
+if ($('gallerySearch')) $('gallerySearch').oninput = e => { galleryQuery = e.target.value; renderGallery(); };
+if ($('btnGalleryFav')) $('btnGalleryFav').onclick = async () => {
+  if (!gallerySelected.size) return;
+  await galleryPost('/api/gallery/batch', { action: 'favorite', ids: [...gallerySelected] });
+  gallerySelected.clear(); renderGallery();
+};
+if ($('btnGalleryTrash')) $('btnGalleryTrash').onclick = async () => {
+  if (!gallerySelected.size) return;
+  await galleryPost('/api/gallery/batch', { action: 'trash', ids: [...gallerySelected] });
+  gallerySelected.clear(); renderGallery();
+};
+if ($('btnGalleryRestore')) $('btnGalleryRestore').onclick = async () => {
+  if (!gallerySelected.size) return;
+  await galleryPost('/api/gallery/batch', { action: 'restore', ids: [...gallerySelected] });
+  gallerySelected.clear(); renderGallery();
+};
+if ($('btnGalleryPurge')) $('btnGalleryPurge').onclick = async () => {
+  if (!gallerySelected.size) return;
+  if (!confirm(`彻底删除选中的 ${gallerySelected.size} 张照片？删了就找不回来了。`)) return;
+  await galleryPost('/api/gallery/batch', { action: 'purge', ids: [...gallerySelected] });
+  gallerySelected.clear(); renderGallery();
+};
+if ($('btnGeCancel')) $('btnGeCancel').onclick = () => $('dlgGalleryEdit').close();
+if ($('btnGeSave')) $('btnGeSave').onclick = async () => {
+  const r = await fetch('/api/gallery/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: galleryEditId, label: $('geLabel').value.trim(), desc: $('geDesc').value.trim(), category: $('geCategory').value }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '保存失败'); return; }
+  $('dlgGalleryEdit').close();
+  if (j.images) S.gallery = j.images;
+  renderGallery();
+};
 if ($('galleryFile')) $('galleryFile').onchange = async e => {
   const files = [...e.target.files];
   e.target.value = '';
+  const cat = GALLERY_CATS[galleryFilter] ? galleryFilter : 'daily';
   for (const f of files) {
     if (!f.type.startsWith('image/')) { alert('相册只支持图片（jpg / png / webp / gif）'); continue; }
     try {
       const dataUrl = await readDataURL(f);
-      const r = await fetch('/api/gallery/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: dataUrl, label: f.name.replace(/\.[^.]+$/, '').slice(0, 20) }) });
-      const j = await r.json();
+      const r = await fetch('/api/gallery/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: dataUrl, label: f.name.replace(/\.[^.]+$/, '').slice(0, 20), category: cat }) });
+      const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || '上传失败');
       if (j.images) { S.gallery = j.images; renderGallery(); }
     } catch (err) { alert('上传失败：' + err.message); }
   }
+};
+
+/* ---------- 此刻的她（当前状态 + 状态足迹 + 场景库） ---------- */
+const SCENE_CATS = { home: '家里', work: '职场', out: '外出' };
+let sceneEditId = '';
+let sceneImageData = '';
+
+function renderNow() {
+  const card = $('nowCard');
+  if (!card) return;
+  const n = S.now || {};
+  const outfit = (S.activeStory && S.activeStory.outfit) || ((S.look.wardrobe || []).find(o => o.id === S.look.currentOutfit) || {}).label || '';
+  const bits = [];
+  if (n.location) bits.push(`<span class="now-chip">📍 ${esc(n.location)}</span>`);
+  if (n.activity) bits.push(`<span class="now-chip">🎬 ${esc(n.activity)}</span>`);
+  if (n.expression) bits.push(`<span class="now-chip">😊 ${esc(n.expression)}</span>`);
+  if (S.mood) bits.push(`<span class="now-chip">💭 ${esc(S.mood)}</span>`);
+  if (outfit) bits.push(`<span class="now-chip">👗 ${esc(outfit)}</span>`);
+  if (n.note) bits.push(`<span class="now-chip">📝 ${esc(n.note)}</span>`);
+  const at = n.at ? new Date(n.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  card.innerHTML = `<div class="now-chips">${bits.length ? bits.join('') : '<span class="hint">还没有记录此刻的状态，点「✎ 更新状态」写一条，或者聊几句让她自己更新。</span>'}</div>
+    <div class="now-foot"><span class="hint">${at ? '更新于 ' + esc(at) : ''}</span><button type="button" id="btnNowEdit" class="small">✎ 更新状态</button></div>`;
+  card.querySelector('#btnNowEdit').onclick = () => {
+    $('nowLocation').value = n.location || '';
+    $('nowActivity').value = n.activity || '';
+    $('nowExpression').value = n.expression || '';
+    $('nowNote').value = n.note || '';
+    const dl = $('sceneNames');
+    if (dl) dl.innerHTML = (S.scenes || []).map(sc => `<option value="${esc(sc.name)}"></option>`).join('');
+    $('nowEdit').hidden = false;
+  };
+  const hbox = $('statusHistory');
+  if (hbox) {
+    const hist = (S.statusHistory || []).slice().reverse();
+    if (!hist.length) hbox.innerHTML = '<p class="hint" style="margin:4px 0">还没有足迹。</p>';
+    else hbox.innerHTML = hist.map(h => {
+      const t = h.at ? new Date(h.at) : null;
+      const time = t ? t.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+      const parts = [h.location && '📍 ' + h.location, h.activity && '🎬 ' + h.activity, h.expression && '😊 ' + h.expression, h.mood && '💭 ' + h.mood, h.outfit && '👗 ' + h.outfit].filter(Boolean).join(' · ');
+      return `<div class="sh-item"><span class="sh-time">${esc(time)}</span><span class="sh-text">${esc(parts || '（无变化）')}</span></div>`;
+    }).join('');
+  }
+}
+function renderScenes() {
+  const box = $('sceneList');
+  if (!box) return;
+  const list = S.scenes || [];
+  if (!list.length) { box.innerHTML = '<p class="hint" style="margin:4px 0">还没有场景。点下面「＋ 添加场景」加几个她常去的地方（咖啡店、家里、江边……）。</p>'; return; }
+  box.innerHTML = '';
+  list.forEach(sc => {
+    const d = document.createElement('div');
+    d.className = 'scene-card';
+    d.innerHTML = `${sc.image ? `<img src="${sc.image}" alt="${esc(sc.name)}" loading="lazy">` : '<div class="scene-noimg">🏞</div>'}
+      <div class="scene-main">
+        <div class="scene-head"><b>${esc(sc.name)}</b><span class="sc-badge">${esc(SCENE_CATS[sc.category] || '外出')}</span><button type="button" class="scene-fav" title="收藏置顶">${sc.favorite ? '★' : '☆'}</button></div>
+        ${sc.description ? `<div class="scene-desc">${esc(sc.description)}</div>` : ''}
+        <div class="scene-ops"><button type="button" class="scene-edit">编辑</button><button type="button" class="scene-del">删除</button></div>
+      </div>`;
+    if (sc.image) d.querySelector('img').onclick = () => openImageViewer(sc.image, sc.name);
+    d.querySelector('.scene-fav').onclick = () => scenePost('/api/scenes/favorite', { id: sc.id });
+    d.querySelector('.scene-edit').onclick = () => openSceneForm(sc);
+    const del = d.querySelector('.scene-del');
+    del.onclick = async () => {
+      if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.textContent = '确认删除'; del.classList.add('confirm'); return; }
+      await scenePost('/api/scenes/del', { id: sc.id });
+    };
+    box.appendChild(d);
+  });
+}
+async function scenePost(url, payload) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '操作失败'); return null; }
+  await refreshState();
+  renderNow(); renderScenes();
+  return j;
+}
+function openSceneForm(sc) {
+  sceneEditId = sc ? sc.id : '';
+  sceneImageData = '';
+  $('scName').value = sc ? sc.name : '';
+  $('scDesc').value = sc ? sc.description : '';
+  const sel = $('scCategory');
+  sel.innerHTML = Object.entries(SCENE_CATS).map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
+  sel.value = sc && SCENE_CATS[sc.category] ? sc.category : 'out';
+  $('scImage').value = '';
+  $('sceneAdd').hidden = false;
+  $('scName').focus();
+}
+if ($('btnNow')) $('btnNow').onclick = async () => {
+  await refreshState();
+  $('nowEdit').hidden = true;
+  $('sceneAdd').hidden = true;
+  renderNow(); renderScenes();
+  $('dlgNow').showModal();
+};
+if ($('btnNowClose')) $('btnNowClose').onclick = () => $('dlgNow').close();
+if ($('btnNowCancel')) $('btnNowCancel').onclick = () => { $('nowEdit').hidden = true; };
+if ($('btnNowSave')) $('btnNowSave').onclick = async () => {
+  const r = await fetch('/api/status/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: $('nowLocation').value.trim(), activity: $('nowActivity').value.trim(), expression: $('nowExpression').value.trim(), note: $('nowNote').value.trim() }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '保存失败'); return; }
+  $('nowEdit').hidden = true;
+  await refreshState();
+  renderNow();
+};
+if ($('btnSceneAdd')) $('btnSceneAdd').onclick = () => openSceneForm(null);
+if ($('btnSceneCancel')) $('btnSceneCancel').onclick = () => { $('sceneAdd').hidden = true; };
+if ($('scImage')) $('scImage').onchange = async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  if (!f.type.startsWith('image/')) { alert('场景图只支持图片'); e.target.value = ''; return; }
+  try { sceneImageData = await readDataURL(f); } catch { alert('读取图片失败'); }
+};
+if ($('btnSceneSave')) $('btnSceneSave').onclick = async () => {
+  const name = $('scName').value.trim();
+  if (!name) { alert('给这个场景起个名字'); $('scName').focus(); return; }
+  const payload = { name, category: $('scCategory').value, description: $('scDesc').value.trim() };
+  if (sceneEditId) payload.id = sceneEditId;
+  if (sceneImageData) payload.image = sceneImageData;
+  const r = await fetch(sceneEditId ? '/api/scenes/update' : '/api/scenes/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '保存失败'); return; }
+  $('sceneAdd').hidden = true;
+  await refreshState();
+  renderNow(); renderScenes();
+};
+
+/* ---------- 故事空间（故事支线） ---------- */
+const STORY_STATUS_LABEL = { draft: '草稿', ready: '待开启', ongoing: '进行中', paused: '暂停', done: '已完结' };
+let storyFilter = 'all';
+let editingStoryId = '';
+
+function renderStoryBanner() {
+  const bar = $('storyBanner');
+  if (!bar) return;
+  const st = S.activeStory;
+  if (!st) { bar.hidden = true; bar.innerHTML = ''; return; }
+  bar.hidden = false;
+  bar.innerHTML = `<span>📖 故事支线：<b>${esc(st.title || '未命名')}</b>${st.scene ? ' · ' + esc(st.scene) : ''}</span><button type="button" class="sb-leave">回到主线</button>`;
+  bar.querySelector('.sb-leave').onclick = leaveStory;
+}
+async function leaveStory() {
+  const r = await fetch('/api/stories/leave', { method: 'POST' });
+  if (!r.ok) { alert('操作失败'); return; }
+  await refreshState();
+  renderAll();
+  await refreshChat();
+}
+async function launchStory(id) {
+  const r = await fetch('/api/stories/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '开启失败'); return; }
+  await refreshState();
+  renderAll();
+  await refreshChat();
+  if ($('dlgStories').open) $('dlgStories').close();
+}
+async function storyPost(url, payload) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '操作失败'); return null; }
+  await refreshState();
+  renderAll();
+  if (j.activeStoryId !== undefined) await refreshChat();
+  return j;
+}
+function renderStories() {
+  const list = $('storyList');
+  if (!list) return;
+  const all = S.stories || [];
+  const ab = $('storyActiveBar');
+  if (ab) {
+    if (S.activeStory) {
+      ab.hidden = false;
+      ab.innerHTML = `<span>正在支线：<b>${esc(S.activeStory.title || '未命名')}</b></span><button type="button" id="btnStoryLeaveIn">回到主线</button>`;
+      ab.querySelector('#btnStoryLeaveIn').onclick = leaveStory;
+    } else { ab.hidden = true; ab.innerHTML = ''; }
+  }
+  const fbox = $('storyFilters');
+  if (fbox) {
+    const counts = { all: all.length };
+    for (const k of Object.keys(STORY_STATUS_LABEL)) counts[k] = all.filter(s => (s.status || 'ready') === k).length;
+    fbox.innerHTML = '';
+    [['all', '全部'], ['ready', '待开启'], ['ongoing', '进行中'], ['draft', '草稿'], ['paused', '暂停'], ['done', '已完结']].forEach(([k, label]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = storyFilter === k ? 'on' : '';
+      b.textContent = `${label} ${counts[k] || 0}`;
+      b.onclick = () => { storyFilter = k; renderStories(); };
+      fbox.appendChild(b);
+    });
+  }
+  list.innerHTML = '';
+  const items = all.filter(s => storyFilter === 'all' || (s.status || 'ready') === storyFilter);
+  if (!items.length) {
+    list.innerHTML = '<p class="hint" style="margin:4px 0">还没有故事支线。点「＋ 新建支线」写一条，或者点「✨ 让 AI 帮我想一条」。</p>';
+    return;
+  }
+  items.forEach(s => {
+    const d = document.createElement('div');
+    const status = s.status || 'ready';
+    d.className = 'story-card' + (S.activeStoryId === s.id ? ' active' : '');
+    const meta = [s.scene && '📍 ' + s.scene, s.time && '🕒 ' + s.time, s.outfit && '👗 ' + s.outfit, s.mood && '🎭 ' + s.mood].filter(Boolean).join(' · ');
+    const launchInfo = s.launchCount ? `开过 ${s.launchCount} 次${s.lastLaunchAt ? ' · 上次 ' + new Date(s.lastLaunchAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : ''}${s.messageCount ? ' · ' + s.messageCount + ' 条对话' : ''}` : '';
+    d.innerHTML = `
+      <div class="sc-head"><span class="sc-title">${esc(s.title || '未命名')}</span><span class="sc-badge ${status}">${STORY_STATUS_LABEL[status] || status}</span><button type="button" class="sc-fav" title="收藏置顶">${s.favorite ? '★' : '☆'}</button></div>
+      ${meta ? `<div class="sc-meta">${esc(meta)}</div>` : ''}
+      ${s.setting ? `<div class="sc-setting">${esc(s.setting)}</div>` : ''}
+      ${s.opening ? `<div class="sc-opening">${esc(s.opening)}</div>` : ''}
+      ${(s.tags && s.tags.length) ? `<div class="sc-tags">${s.tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+      ${launchInfo ? `<div class="sc-meta">${esc(launchInfo)}</div>` : ''}
+      <div class="sc-ops">
+        <button type="button" class="sc-go">${s.launchCount ? '继续这条支线' : '开启这条支线'}</button>
+        <button type="button" class="sc-edit">编辑</button>
+        <button type="button" class="sc-dup">复制</button>
+        <button type="button" class="sc-copy">复制开场白</button>
+        <button type="button" class="sc-status">改状态</button>
+        <button type="button" class="sc-del">删除</button>
+      </div>`;
+    d.querySelector('.sc-fav').onclick = () => storyPost('/api/stories/favorite', { id: s.id });
+    d.querySelector('.sc-go').onclick = () => launchStory(s.id);
+    d.querySelector('.sc-edit').onclick = () => openStoryEdit(s);
+    d.querySelector('.sc-dup').onclick = () => storyPost('/api/stories/duplicate', { id: s.id });
+    d.querySelector('.sc-copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(s.opening || ''); } catch { alert('复制失败，请手动选择文本'); }
+    };
+    d.querySelector('.sc-status').onclick = () => {
+      const order = ['ready', 'ongoing', 'paused', 'done', 'draft'];
+      const next = order[(order.indexOf(status) + 1) % order.length];
+      storyPost('/api/stories/status', { id: s.id, status: next });
+    };
+    const del = d.querySelector('.sc-del');
+    del.onclick = async () => {
+      if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.classList.add('confirm'); del.textContent = '确认删除这条支线'; return; }
+      await storyPost('/api/stories/del', { id: s.id });
+    };
+    list.appendChild(d);
+  });
+}
+function fillStoryForm(s) {
+  const v = (id, val) => { const el = $(id); if (el) el.value = val == null ? '' : val; };
+  v('stTitle', s.title); v('stScene', s.scene); v('stTime', s.time); v('stOutfit', s.outfit);
+  v('stMood', s.mood); v('stSetting', s.setting); v('stOpening', s.opening); v('stPreferences', s.preferences);
+  v('stTags', Array.isArray(s.tags) ? s.tags.join(', ') : (s.tags || ''));
+  const sel = $('stStatus');
+  if (sel) {
+    sel.innerHTML = Object.entries(STORY_STATUS_LABEL).map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
+    sel.value = STORY_STATUS_LABEL[s.status] ? s.status : 'ready';
+  }
+}
+function renderStoryTemplates() {
+  const row = $('storyTplRow');
+  if (!row) return;
+  const tpls = S.storyTemplates || [];
+  if (!tpls.length) { row.innerHTML = ''; return; }
+  row.innerHTML = '<span class="hint" style="width:100%;margin:0">灵感模板（点一下填入表单，可以再改）：</span>';
+  tpls.forEach(t => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = t.title;
+    b.onclick = () => fillStoryForm(t);
+    row.appendChild(b);
+  });
+}
+function openStoryEdit(s) {
+  editingStoryId = s ? s.id : '';
+  $('storyEditTitle').textContent = s ? '编辑故事支线' : '新建故事支线';
+  fillStoryForm(s || { status: 'ready' });
+  renderStoryTemplates();
+  $('dlgStoryEdit').showModal();
+}
+if ($('btnStories')) $('btnStories').onclick = () => { renderStories(); $('dlgStories').showModal(); };
+if ($('btnStoriesClose')) $('btnStoriesClose').onclick = () => $('dlgStories').close();
+if ($('btnStoryNew')) $('btnStoryNew').onclick = () => openStoryEdit(null);
+if ($('btnStoryCancel')) $('btnStoryCancel').onclick = () => $('dlgStoryEdit').close();
+if ($('btnStoryDraft')) $('btnStoryDraft').onclick = () => {
+  const row = $('storyDraftRow');
+  row.hidden = !row.hidden;
+  if (!row.hidden) $('storyDraftInput').focus();
+};
+if ($('btnStoryDraftGo')) $('btnStoryDraftGo').onclick = async () => {
+  const btn = $('btnStoryDraftGo');
+  btn.disabled = true; btn.textContent = '想…';
+  try {
+    const r = await fetch('/api/stories/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: $('storyDraftInput').value.trim() }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || '拟稿失败');
+    $('storyDraftRow').hidden = true;
+    openStoryEdit(null);
+    fillStoryForm(j.draft || {});
+  } catch (e) { alert(e.message); }
+  btn.disabled = false; btn.textContent = '拟一条';
+};
+if ($('btnStorySave')) $('btnStorySave').onclick = async () => {
+  const payload = {
+    title: $('stTitle').value.trim(),
+    scene: $('stScene').value.trim(), time: $('stTime').value.trim(), outfit: $('stOutfit').value.trim(),
+    mood: $('stMood').value.trim(), setting: $('stSetting').value.trim(), opening: $('stOpening').value.trim(),
+    preferences: $('stPreferences').value.trim(), tags: $('stTags').value.trim(), status: $('stStatus').value,
+  };
+  if (!payload.title) { alert('给这条支线起个名字'); $('stTitle').focus(); return; }
+  if (editingStoryId) payload.id = editingStoryId;
+  const r = await fetch(editingStoryId ? '/api/stories/update' : '/api/stories/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '保存失败'); return; }
+  $('dlgStoryEdit').close();
+  await refreshState();
+  renderAll();
 };
 
 /* ---------- 对话 ---------- */
@@ -339,11 +788,49 @@ function openImageViewer(src, label) {
     v = document.createElement('div');
     v.id = 'imgViewer';
     v.className = 'img-viewer';
-    v.innerHTML = '<img alt=""><button type="button" class="iv-close" title="关闭">✕</button>';
+    v.innerHTML = '<div class="iv-stage"><img alt="" draggable="false"></div><div class="iv-bar"><button type="button" class="iv-btn iv-out" title="缩小">－</button><span class="iv-zoom">100%</span><button type="button" class="iv-btn iv-in" title="放大">＋</button><button type="button" class="iv-btn iv-reset" title="还原">1:1</button></div><button type="button" class="iv-close" title="关闭">✕</button>';
     document.body.appendChild(v);
-    v.onclick = e => { if (e.target === v || e.target.classList.contains('iv-close')) v.classList.remove('on'); };
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') v.classList.remove('on'); });
+    const img = v.querySelector('img');
+    const zoomLabel = v.querySelector('.iv-zoom');
+    let z = 1, x = 0, y = 0, drag = null;
+    const apply = () => {
+      img.style.transform = 'translate(' + x + 'px, ' + y + 'px) scale(' + z + ')';
+      zoomLabel.textContent = Math.round(z * 100) + '%';
+      v.classList.toggle('zoomed', z > 1);
+    };
+    const setZoom = (nz, cx, cy) => {
+      nz = Math.max(1, Math.min(5, nz));
+      if (nz === z) return;
+      const k = nz / z;
+      x = cx == null ? x : cx - (cx - x) * k;
+      y = cy == null ? y : cy - (cy - y) * k;
+      z = nz;
+      if (z === 1) { x = 0; y = 0; }
+      apply();
+    };
+    const reset = () => { z = 1; x = 0; y = 0; apply(); };
+    v._reset = reset;
+    v.querySelector('.iv-in').onclick = e => { e.stopPropagation(); setZoom(z * 1.4); };
+    v.querySelector('.iv-out').onclick = e => { e.stopPropagation(); setZoom(z / 1.4); };
+    v.querySelector('.iv-reset').onclick = e => { e.stopPropagation(); reset(); };
+    v.querySelector('.iv-close').onclick = e => { e.stopPropagation(); v.classList.remove('on'); reset(); };
+    img.onclick = e => e.stopPropagation();
+    img.ondblclick = e => { e.stopPropagation(); if (z > 1) reset(); else setZoom(2.2, e.clientX - innerWidth / 2, e.clientY - innerHeight / 2); };
+    v.onclick = e => { if (e.target === v || e.target.classList.contains('iv-stage')) { v.classList.remove('on'); reset(); } };
+    v.onwheel = e => { e.preventDefault(); const r = v.getBoundingClientRect(); setZoom(z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)); };
+    img.onpointerdown = e => { if (z <= 1) return; e.preventDefault(); drag = { sx: e.clientX, sy: e.clientY, ox: x, oy: y }; try { img.setPointerCapture(e.pointerId); } catch {} };
+    img.onpointermove = e => { if (!drag) return; x = drag.ox + (e.clientX - drag.sx); y = drag.oy + (e.clientY - drag.sy); apply(); };
+    img.onpointerup = e => { drag = null; try { img.releasePointerCapture(e.pointerId); } catch {} };
+    img.onpointercancel = () => { drag = null; };
+    document.addEventListener('keydown', e => {
+      if (!v.classList.contains('on')) return;
+      if (e.key === 'Escape') { v.classList.remove('on'); reset(); }
+      else if (e.key === '+' || e.key === '=') setZoom(z * 1.4);
+      else if (e.key === '-') setZoom(z / 1.4);
+      else if (e.key === '0') reset();
+    });
   }
+  if (v._reset) v._reset();
   const img = v.querySelector('img');
   img.src = src; img.alt = label || '照片';
   v.classList.add('on');
@@ -525,6 +1012,12 @@ function connectSSE() {
       refreshState().then(() => renderStickers());
     } else if (d.type === 'gallery') {
       refreshState().then(() => renderGallery());
+    } else if (d.type === 'status') {
+      refreshState().then(() => renderNow());
+    } else if (d.type === 'scenes') {
+      refreshState().then(() => { renderScenes(); renderNow(); });
+    } else if (d.type === 'story') {
+      refreshState().then(() => { renderStories(); renderStoryBanner(); });
     } else if (d.type === 'reload') {
       location.reload();
     }
@@ -729,7 +1222,7 @@ function diaryCard(e) {
   const time = t ? `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` : '';
   d.innerHTML = `<div><span class="tag">${esc(e.date)}${time ? ' ' + time : ''}</span><span class="sub">${esc(e.mood || '')}</span></div>
     <div class="txt">${esc(e.text)}</div>
-    <div class="ops"><button data-a="read">▶ 读给我听</button></div>`;
+    <div class="ops"><button type="button" data-a="read">▶ 读给我听</button></div>`;
   d.querySelector('[data-a=read]').onclick = () => speak(e.text);
   return d;
 }
@@ -1127,6 +1620,18 @@ $('btnSettings').onclick = async () => {
   $('cfgScenario').value = st.character.scenario || '';
   $('cfgSpeech').value = st.character.speechStyle || '';
   $('cfgExamples').value = st.character.examples || '';
+  $('cfgRole').value = st.character.role || '';
+  $('cfgRelation').value = st.character.relationship || '';
+  $('cfgCallUser').value = st.character.callUser || '';
+  $('cfgBirthday').value = st.character.birthday || '';
+  $('cfgHeight').value = st.character.height || '';
+  $('cfgCity').value = st.character.city || '';
+  $('cfgTimezone').value = st.character.timezone || '';
+  $('cfgLikes').value = st.character.likes || '';
+  $('cfgDislikes').value = st.character.dislikes || '';
+  $('cfgRules').value = st.character.rules || '';
+  loadTtsPanel();
+  loadBackupHint();
   renderSchedule(st.schedule || []);
   $('schedNow').textContent = st.activity ? '当前时段她正在：' + st.activity : '';
   $('cfgAccessPw').value = '';
@@ -1168,6 +1673,9 @@ $('cfgSave').onclick = async () => {
       name: $('cfgName').value, nickname: $('cfgNick').value, persona: $('cfgPersona').value,
       personality: $('cfgPersonality').value, scenario: $('cfgScenario').value,
       speechStyle: $('cfgSpeech').value, examples: $('cfgExamples').value,
+      role: $('cfgRole').value, relationship: $('cfgRelation').value, callUser: $('cfgCallUser').value,
+      birthday: $('cfgBirthday').value, height: $('cfgHeight').value, city: $('cfgCity').value, timezone: $('cfgTimezone').value,
+      likes: $('cfgLikes').value, dislikes: $('cfgDislikes').value, rules: $('cfgRules').value,
       schedule: collectSchedule(),
     },
     proactive: { enabled: $('cfgProactive').checked, morningHour: +$('cfgMorning').value, nightHour: +$('cfgNight').value, silentHours: +$('cfgSilent').value },
@@ -1370,6 +1878,160 @@ $('importFile').onchange = async e => {
   e.target.value = '';
 };
 
+/* ---------- 完整备份（zip，含图片/视频/语音） ---------- */
+let backupZipData = '';
+let backupZipSize = 0;
+async function loadBackupHint() {
+  const el = $('backupHint');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/backup/log');
+    const j = await r.json();
+    const last = (j.log || [])[0];
+    const base = '把角色资料、聊天、记忆、相册、衣橱、场景、语音参考音频打包成一个 zip 下载；导入时可以选择覆盖当前角色或新建一个角色。';
+    el.textContent = last ? base + ` 上次${last.kind === 'export' ? '导出' : '导入'}：${new Date(last.at).toLocaleString('zh-CN', { hour12: false })}（${(last.size / 1024 / 1024).toFixed(1)} MB）` : base;
+  } catch {}
+}
+if ($('btnBackupExport')) $('btnBackupExport').onclick = () => { window.location.href = '/api/backup/export'; };
+if ($('btnBackupImport')) $('btnBackupImport').onclick = () => $('backupFile').click();
+if ($('backupFile')) $('backupFile').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  if (!/\.zip$/i.test(f.name) && f.type !== 'application/zip') { alert('请选择 zip 备份文件'); return; }
+  if (f.size > 60 * 1024 * 1024) { alert('备份文件太大了（上限约 60MB）'); return; }
+  try {
+    backupZipData = await readDataURL(f);
+    backupZipSize = f.size;
+    $('backupImportInfo').textContent = `已选择「${f.name}」（${(f.size / 1024 / 1024).toFixed(1)} MB）。要覆盖当前角色，还是导入成一个新角色？`;
+    $('dlgBackupImport').showModal();
+  } catch { alert('读取备份文件失败'); }
+};
+async function doBackupImport(mode) {
+  if (!backupZipData) return;
+  $('dlgBackupImport').close();
+  const btn = $('btnBackupImport');
+  if (btn) { btn.disabled = true; btn.textContent = '导入中…'; }
+  try {
+    const r = await fetch('/api/backup/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zip: backupZipData, mode, size: backupZipSize }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || '导入失败');
+    alert(mode === 'overwrite' ? '已覆盖当前角色，页面将刷新。' : `已导入为新角色「${j.name || ''}」，页面将刷新。`);
+    location.reload();
+  } catch (err) {
+    alert('导入失败：' + err.message);
+    if (btn) { btn.disabled = false; btn.textContent = '⬆ 导入完整备份'; }
+  }
+}
+if ($('btnBackupOverwrite')) $('btnBackupOverwrite').onclick = () => doBackupImport('overwrite');
+if ($('btnBackupNew')) $('btnBackupNew').onclick = () => doBackupImport('new');
+if ($('btnBackupCancel')) $('btnBackupCancel').onclick = () => { backupZipData = ''; $('dlgBackupImport').close(); };
+
+/* ---------- 相处规则模板 ---------- */
+const RULES_TEMPLATE = `1. 称呼：平时叫我「{{user}}」，撒娇或生气时可以换称呼。
+2. 说话：中文口语，简短自然，像微信聊天，一般 1~3 句；不写大段旁白，不跳出角色，不提「作为 AI」。
+3. 情绪：开心就笑，不开心就直说，不要一味顺着我；有不同意见直接讲。
+4. 关心：记得我提过的事，合适的时候自然提起，不要像查户口一样追问。
+5. 边界：我说停或不舒服的时候立刻停下；不编造没发生过的事。
+6. 语音：开启语音时先发完整文字，再附语音。`;
+if ($('btnRulesTemplate')) $('btnRulesTemplate').onclick = () => {
+  const ta = $('cfgRules');
+  if (ta.value.trim() && !confirm('用模板替换现在的相处规则？')) return;
+  ta.value = RULES_TEMPLATE;
+  ta.focus();
+};
+
+/* ---------- 试听台：生成记录 + 参数预设 ---------- */
+let ttsClipsCache = [];
+let ttsPresetsCache = [];
+function ttsVoiceLabel(id) {
+  const v = (voiceCatalog || []).find(x => x.id === id);
+  return v ? v.label : (id || '');
+}
+function renderTtsPanel() {
+  const pbox = $('ttsPresetList');
+  if (pbox) {
+    if (!ttsPresetsCache.length) pbox.innerHTML = '<p class="hint" style="margin:2px 0 6px">还没有预设。调好音色/语速/音调后点「💾 存为预设」。</p>';
+    else {
+      pbox.innerHTML = '';
+      ttsPresetsCache.forEach(p => {
+        const d = document.createElement('div');
+        d.className = 'tts-item';
+        d.innerHTML = `<div class="tts-main"><b>${esc(p.name)}</b><span class="sub">${esc(ttsVoiceLabel(p.voice))} · ${esc(p.rate || '')} · ${esc(p.pitch || '')}</span></div><div class="tts-ops"><button type="button" class="tts-apply small">套用</button><button type="button" class="tts-del small ghost">✕</button></div>`;
+        d.querySelector('.tts-apply').onclick = () => {
+          if (p.voice) $('cfgVoice').value = p.voice;
+          $('cfgRate').value = parseInt(String(p.rate || '+0%').replace('%', '')) || 0;
+          $('cfgPitch').value = parseInt(String(p.pitch || '+0Hz').replace('Hz', '')) || 0;
+          if (p.text) $('ttsText').value = p.text;
+          syncVoiceLabels(); updateVoiceDesc();
+        };
+        d.querySelector('.tts-del').onclick = async () => {
+          const r = await fetch('/api/tts/presets/del', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: p.id }) });
+          const j = await r.json().catch(() => ({}));
+          if (j.presets) { ttsPresetsCache = j.presets; renderTtsPanel(); }
+        };
+        pbox.appendChild(d);
+      });
+    }
+  }
+  const cbox = $('ttsClipList');
+  if (cbox) {
+    if (!ttsClipsCache.length) cbox.innerHTML = '<p class="hint" style="margin:2px 0 6px">还没有生成记录。写一句话点「🎙 生成语音」试试。</p>';
+    else {
+      cbox.innerHTML = '';
+      ttsClipsCache.forEach(c => {
+        const d = document.createElement('div');
+        d.className = 'tts-item';
+        const t = c.at ? new Date(c.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+        d.innerHTML = `<div class="tts-main"><b>${esc(c.text.slice(0, 24))}${c.text.length > 24 ? '…' : ''}</b><span class="sub">${esc(ttsVoiceLabel(c.voice))} · ${esc(t)}</span></div><div class="tts-ops"><button type="button" class="tts-play small">▶</button><a class="tts-dl small" href="/api/tts/clip/${encodeURIComponent(c.id)}" download="tts-${esc(c.id)}.${esc(c.ext || 'mp3')}">⬇</a><button type="button" class="tts-del small ghost">✕</button></div>`;
+        d.querySelector('.tts-play').onclick = () => {
+          const pl = $('ttsPlayer');
+          pl.hidden = false; pl.src = '/api/tts/clip/' + encodeURIComponent(c.id); pl.play().catch(() => {});
+        };
+        d.querySelector('.tts-del').onclick = async () => {
+          const r = await fetch('/api/tts/clips/del', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) });
+          const j = await r.json().catch(() => ({}));
+          if (j.clips) { ttsClipsCache = j.clips; renderTtsPanel(); }
+        };
+        cbox.appendChild(d);
+      });
+    }
+  }
+}
+async function loadTtsPanel() {
+  try {
+    const [a, b] = await Promise.all([fetch('/api/tts/clips').then(r => r.json()), fetch('/api/tts/presets').then(r => r.json())]);
+    ttsClipsCache = a.clips || [];
+    ttsPresetsCache = b.presets || [];
+  } catch { ttsClipsCache = []; ttsPresetsCache = []; }
+  renderTtsPanel();
+}
+if ($('btnTtsGen')) $('btnTtsGen').onclick = async () => {
+  const text = $('ttsText').value.trim();
+  if (!text) { alert('写点要她说的内容'); $('ttsText').focus(); return; }
+  const btn = $('btnTtsGen');
+  btn.disabled = true; btn.textContent = '合成中…';
+  try {
+    const r = await fetch('/api/tts/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice: $('cfgVoice').value, rate: fmtSigned(+$('cfgRate').value, '%'), pitch: fmtSigned(+($('cfgPitch').value || 0), 'Hz') }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || '生成失败');
+    ttsClipsCache = j.clips || [];
+    renderTtsPanel();
+    const pl = $('ttsPlayer');
+    pl.hidden = false; pl.src = '/api/tts/clip/' + encodeURIComponent(j.clip.id); pl.play().catch(() => {});
+  } catch (err) { alert('生成失败：' + err.message); }
+  btn.disabled = false; btn.textContent = '🎙 生成语音';
+};
+if ($('btnTtsPresetSave')) $('btnTtsPresetSave').onclick = async () => {
+  const name = prompt('预设名字（比如：温柔慢速）', '预设');
+  if (name === null) return;
+  const r = await fetch('/api/tts/presets/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, voice: $('cfgVoice').value, rate: fmtSigned(+$('cfgRate').value, '%'), pitch: fmtSigned(+($('cfgPitch').value || 0), 'Hz'), text: $('ttsText').value.trim() }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '保存失败'); return; }
+  ttsPresetsCache = j.presets || [];
+  renderTtsPanel();
+};
+
 /* ---------- 多角色切换 ---------- */
 let avatarTargetId = '';
 function renderCharList() {
@@ -1378,7 +2040,7 @@ function renderCharList() {
   (S.characters || []).forEach(c => {
     const d = document.createElement('div');
     d.className = 'char-item' + (c.active ? ' on' : '');
-    d.innerHTML = `<div class="ci-av"><img src="${c.avatar || ''}" alt=""><button class="ci-cam" title="更换头像">📷</button></div><div class="ci-main"><b>${esc(c.name)}${c.nickname ? ' · ' + esc(c.nickname) : ''}</b><span class="sub">${c.lastText ? esc(c.lastText) : '还没有聊过'}</span></div><span class="ci-meta">${esc(c.stage)} ${c.affection}</span>${c.active ? '' : '<button class="ci-del" title="删除角色">✕</button>'}`;
+    d.innerHTML = `<div class="ci-av"><img src="${c.avatar || ''}" alt=""><button type="button" class="ci-cam" title="更换头像">📷</button></div><div class="ci-main"><b>${esc(c.name)}${c.nickname ? ' · ' + esc(c.nickname) : ''}</b><span class="sub">${c.lastText ? esc(c.lastText) : '还没有聊过'}</span></div><span class="ci-meta">${esc(c.stage)} ${c.affection}</span>${c.active ? '' : '<button type="button" class="ci-del" title="删除角色">✕</button>'}`;
     d.onclick = async e => {
       if (e.target.classList.contains('ci-del') || e.target.classList.contains('ci-cam')) return;
       if (c.active) { $('dlgChars').close(); return; }
@@ -1648,7 +2310,7 @@ function renderStickers() {
     const d = document.createElement('div');
     d.className = 'sticker-cell';
     d.title = s.name;
-    d.innerHTML = `<img src="${s.file}" alt="${esc(s.name)}">${s.custom ? '<button class="sdel" title="删除">✕</button>' : ''}`;
+    d.innerHTML = `<img src="${s.file}" alt="${esc(s.name)}">${s.custom ? '<button type="button" class="sdel" title="删除">✕</button>' : ''}`;
     d.onclick = async e => {
       if (e.target.classList.contains('sdel')) return;
       $('stickerPanel').hidden = true;
