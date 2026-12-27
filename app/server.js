@@ -1153,6 +1153,16 @@ async function systemPrompt({ proactiveReason, query } = {}) {
   }
 }
 
+/* 模型有时会模仿历史里的「（发了一张照片：…）」标注，把它写进台词里；发图本身由 image 字段控制，这里把这种标注从台词里清掉 */
+function stripImageNote(text) {
+  return String(text || '')
+    .replace(/[（(]\s*系统记录[：:][^）)]*[）)]/g, '')
+    .replace(/[（(]\s*(?:她)?发(?:了)?一?张?照片[：:][^）)]*[）)]/g, '')
+    .replace(/[（(]\s*(?:发送|发了)?图片[：:][^）)]*[）)]/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 function historyForLLM(n) {
   const count = clamp(parseInt(n) || parseInt(config.contextCount) || 16, 2, 100);
   const rows = chat
@@ -1161,7 +1171,7 @@ function historyForLLM(n) {
     .map(m => {
       let content = m.text || '';
       if (m.role === 'user' && m.sticker && m.type !== 'sticker') content += '（附带表情包：' + (m.stickerName || '表情') + '）';
-      if (m.role !== 'user' && m.image) content += '（发了一张照片：' + (m.imageLabel || '照片') + '）';
+      if (m.role !== 'user' && m.image) content += '（系统记录：她发了一张照片「' + (m.imageLabel || '照片') + '」）';
       return { role: m.role === 'user' ? 'user' : 'assistant', content };
     });
   const budget = (config.enhance && config.enhance.historyBudget) || 6000;
@@ -1353,7 +1363,7 @@ async function generateReply(userText) {
         console.warn('[输出] 纠错重答失败：' + e2.message);
       }
     }
-    const replyText = parsed.text || raw;
+    const replyText = stripImageNote(parsed.text || raw);
     const meta = parsed.meta || {};
     enh.dump({
       turn: (enh.getStore() ? enh.getStore().turn : 0) + 1,
@@ -1691,7 +1701,7 @@ async function proactive(kind, reason) {
   if (llmConfigured()) {
     try {
       const raw = await callLLM([{ role: 'system', content: await systemPrompt({ proactiveReason: reason, query: reason }) }, ...historyForLLM()]);
-      text = enh.parse(raw).text || parseMeta(raw).clean;
+      text = stripImageNote(enh.parse(raw).text || parseMeta(raw).clean);
     } catch { text = localReply('', reason); }
   } else {
     text = localReply('', reason);
@@ -2333,7 +2343,7 @@ const server = http.createServer(async (req, res) => {
         const messages = [{ role: 'system', content: await systemPrompt({ proactiveReason: reason, query: reason }) }, ...historyForLLM()];
         const raw = await callLLM(messages);
         const parsed = enh.parse(raw);
-        text = parsed.text || raw;
+        text = stripImageNote(parsed.text || raw);
         meta = parsed.meta || {};
       } catch { text = giftLocalReply(gift, tone); }
     } else text = giftLocalReply(gift, tone);
