@@ -140,6 +140,10 @@ const fakeLLM = async (messages) => {
   ok('脏字段被识别并兜住', bad.issues.some(x => x.includes('不是整数')) && bad.text === '好。');
   const rep = outputkit.repairMessages([{ role: 'user', content: '在吗' }], '好。', ['缺少末行 JSON']);
   ok('纠错消息可组装', rep.length === 3 && rep[2].content.includes('输出契约'));
+  const img = outputkit.parse('看，今天穿的是这条。\n{"affection_delta":1,"mood":"开心","sticker":null,"image":"o:gold"}', { stickerIds: ['hug'], imageIds: ['o:gold', 'g:1'] });
+  ok('图片字段能解析并在清单内', img.text === '看，今天穿的是这条。' && img.meta.image === 'o:gold' && !img.issues.some(x => x.includes('image')));
+  const imgBad = outputkit.parse('给你看。\n{"affection_delta":0,"mood":"平静","image":"o:nope"}', { imageIds: ['o:gold'] });
+  ok('清单外的图片被识别并兜住', imgBad.text === '给你看。' && imgBad.meta.image === undefined && imgBad.issues.some(x => x.includes('image 不在清单里')));
 
   console.log('\n[7] 诊断落盘');
   const diag = require('./diag');

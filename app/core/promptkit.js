@@ -20,7 +20,7 @@
 const CONTRACT = `【输出格式】
 - 正常用中文口语回复，像微信聊天，一般 1~3 句；不要旁白式长段独白，不要每句都端着。
 - 回复的最后，单独另起一行输出一行 JSON（不要用代码块包裹，不要加解释）：
-{"affection_delta": 整数, "mood": "2-4个字的心情词", "sticker": "表情包id或null"}
+{"affection_delta": 整数, "mood": "2-4个字的心情词", "sticker": "表情包id或null", "image": "图片id或null"}
 - affection_delta 取 -2 到 3：真诚关心/被说到心里 +1~2，明显冒犯 -1~2，普通聊天 0。
 - 末尾不要写 shy、love、hug、happy 这类英文单词标签，那不属于约定格式；表情包只填上一行 JSON 里的 sticker 字段。
 - 这一行 JSON 只是给你记状态用的，绝不能出现在台词里，也不要向对方解释它。`;
@@ -59,6 +59,9 @@ function build(opts = {}) {
   let contract = CONTRACT;
   if (Array.isArray(opts.stickers) && opts.stickers.length) {
     contract += '\n- 可用的表情包 id：' + opts.stickers.join('、') + '（不是每条都带，情绪明显时才带）。';
+  }
+  if (Array.isArray(opts.images) && opts.images.length) {
+    contract += '\n- 可发送的图片 id：' + opts.images.join('、') + '（对方要照片、想看你穿什么、或你想给他看时，可以发一张；不是每条都发，一次最多一张；不想发就填 null）。';
   }
   push('contract', contract, 95);
 

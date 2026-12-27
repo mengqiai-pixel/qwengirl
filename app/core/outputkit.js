@@ -41,7 +41,7 @@ function lastTagLine(s) {
     if (cand.length > 500) continue;
     try {
       const o = JSON.parse(cand);
-      if (o && typeof o === 'object' && (o.affection_delta !== undefined || o.mood !== undefined || o.sticker !== undefined)) {
+      if (o && typeof o === 'object' && (o.affection_delta !== undefined || o.mood !== undefined || o.sticker !== undefined || o.image !== undefined)) {
         return { obj: o, start, end: end + 1 };
       }
     } catch {}
@@ -49,7 +49,7 @@ function lastTagLine(s) {
   return null;
 }
 
-function normalizeMeta(o, stickerIds) {
+function normalizeMeta(o, stickerIds, imageIds) {
   const meta = {};
   const issues = [];
   if (o.affection_delta !== undefined) {
@@ -68,11 +68,18 @@ function normalizeMeta(o, stickerIds) {
     else if (!stickerIds || stickerIds.includes(s)) meta.sticker = s;
     else issues.push('sticker 不在清单里：' + s);
   }
+  if (o.image !== undefined) {
+    const s = o.image === null ? null : String(o.image).trim();
+    if (!s || s === 'null' || s === 'none') meta.image = null;
+    else if (!imageIds || imageIds.includes(s)) meta.image = s;
+    else issues.push('image 不在清单里：' + s);
+  }
   return { meta, issues };
 }
 
 function parse(raw, opts = {}) {
   const stickerIds = opts.stickerIds || null;
+  const imageIds = opts.imageIds || null;
   let text = stripFence(raw).trim();
   const issues = [];
   let meta = null;
@@ -90,8 +97,8 @@ function parse(raw, opts = {}) {
   if (lastLine.startsWith('{') && lastLine.endsWith('}')) {
     try {
       const o = JSON.parse(lastLine);
-      if (o && typeof o === 'object' && (o.affection_delta !== undefined || o.mood !== undefined || o.sticker !== undefined)) {
-        const r = normalizeMeta(o, stickerIds);
+      if (o && typeof o === 'object' && (o.affection_delta !== undefined || o.mood !== undefined || o.sticker !== undefined || o.image !== undefined)) {
+        const r = normalizeMeta(o, stickerIds, imageIds);
         meta = r.meta;
         issues.push(...r.issues);
         lines.pop();
@@ -104,7 +111,7 @@ function parse(raw, opts = {}) {
   if (!meta) {
     const found = lastJsonObject(text);
     if (found) {
-      const r = normalizeMeta(found.obj, stickerIds);
+      const r = normalizeMeta(found.obj, stickerIds, imageIds);
       meta = r.meta;
       issues.push(...r.issues);
       text = (text.slice(0, found.start) + text.slice(found.end)).trim();
@@ -142,7 +149,7 @@ function repairMessages(originalMessages, raw, issues = []) {
     {
       role: 'user',
       content: '（系统提示，不是对方说的话）你上一条回复不符合输出契约：' + why +
-        '。请重发一次：正文用中文口语，最后单独一行输出 {"affection_delta":整数-2到3,"mood":"2-4字","sticker":"表情包id或null"}，' +
+        '。请重发一次：正文用中文口语，最后单独一行输出 {"affection_delta":整数-2到3,"mood":"2-4字","sticker":"表情包id或null","image":"图片id或null"}，' +
         '不要解释、不要代码块、不要重复刚才的内容。',
     },
   ];

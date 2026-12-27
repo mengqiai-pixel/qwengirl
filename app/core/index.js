@@ -193,6 +193,7 @@ async function buildSystem(opts = {}) {
     notes,
     stateLines: opts.stateLines || [],
     stickers: opts.stickers || [],
+    images: opts.images || [],
     intimacyMode: !!opts.intimacyMode,
     proactiveReason: opts.proactiveReason || '',
     budget: cfg.systemBudget || 9000,
@@ -210,7 +211,8 @@ async function afterTurn(userText, replyText) {
 function parse(raw) {
   const s = S;
   const stickerIds = s && s.opts && s.opts.getStickers ? s.opts.getStickers() : null;
-  return outputkit.parse(raw, { stickerIds });
+  const imageIds = s && s.opts && s.opts.getImages ? s.opts.getImages() : null;
+  return outputkit.parse(raw, { stickerIds, imageIds });
 }
 
 function repairMessages(messages, raw, issues) {

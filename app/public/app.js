@@ -263,6 +263,59 @@ async function wearOutfit(id) {
 }
 initWardrobeDrag();
 
+/* ---------- 相册（她会从相册和图片造型里挑图发给你） ---------- */
+function renderGallery() {
+  const grid = $('galleryGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  const list = S.gallery || [];
+  if (!list.length) {
+    grid.innerHTML = '<p class="hint" style="margin:4px 0">还没有照片，点下面「上传照片」加几张吧。</p>';
+    return;
+  }
+  list.forEach(g => {
+    const d = document.createElement('div');
+    d.className = 'gallery-item';
+    d.innerHTML = `<img src="${g.file}" alt="${esc(g.label || '照片')}" loading="lazy"><div class="g-label">${esc(g.label || '照片')}</div><button class="g-edit" title="编辑名字和说明">✎</button><button class="g-del" title="删除">✕</button>`;
+    d.querySelector('img').onclick = () => openImageViewer(g.file, g.label);
+    d.querySelector('.g-edit').onclick = async e => {
+      e.stopPropagation();
+      const label = prompt('照片名字（比如：自拍、海边、今天穿的）', g.label || '');
+      if (label === null) return;
+      const desc = prompt('照片说明（她会知道这张是什么，可留空）', g.desc || '');
+      if (desc === null) return;
+      const r = await fetch('/api/gallery/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: g.id, label, desc }) });
+      const j = await r.json();
+      if (j.images) { S.gallery = j.images; renderGallery(); }
+    };
+    d.querySelector('.g-del').onclick = async e => {
+      e.stopPropagation();
+      if (!confirm(`删除照片「${g.label || '照片'}」？`)) return;
+      const r = await fetch('/api/gallery/del', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: g.id }) });
+      const j = await r.json();
+      if (j.images) { S.gallery = j.images; renderGallery(); }
+    };
+    grid.appendChild(d);
+  });
+}
+if ($('btnGallery')) $('btnGallery').onclick = () => { renderGallery(); $('dlgGallery').showModal(); };
+if ($('btnGalleryClose')) $('btnGalleryClose').onclick = () => $('dlgGallery').close();
+if ($('btnGalleryAdd')) $('btnGalleryAdd').onclick = () => $('galleryFile').click();
+if ($('galleryFile')) $('galleryFile').onchange = async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  for (const f of files) {
+    if (!f.type.startsWith('image/')) { alert('相册只支持图片（jpg / png / webp / gif）'); continue; }
+    try {
+      const dataUrl = await readDataURL(f);
+      const r = await fetch('/api/gallery/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: dataUrl, label: f.name.replace(/\.[^.]+$/, '').slice(0, 20) }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || '上传失败');
+      if (j.images) { S.gallery = j.images; renderGallery(); }
+    } catch (err) { alert('上传失败：' + err.message); }
+  }
+};
+
 /* ---------- 对话 ---------- */
 async function refreshChat() {
   const r = await fetch('/api/chat');
@@ -279,6 +332,21 @@ function markLastAssistant() {
   const list = [...log.querySelectorAll('.msg:not(.me)')];
   const last = list[list.length - 1];
   if (last) last.classList.add('last-assistant');
+}
+function openImageViewer(src, label) {
+  let v = $('imgViewer');
+  if (!v) {
+    v = document.createElement('div');
+    v.id = 'imgViewer';
+    v.className = 'img-viewer';
+    v.innerHTML = '<img alt=""><button type="button" class="iv-close" title="关闭">✕</button>';
+    document.body.appendChild(v);
+    v.onclick = e => { if (e.target === v || e.target.classList.contains('iv-close')) v.classList.remove('on'); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') v.classList.remove('on'); });
+  }
+  const img = v.querySelector('img');
+  img.src = src; img.alt = label || '照片';
+  v.classList.add('on');
 }
 function renderMsg(m, suppressTts) {
   const log = $('log');
@@ -299,11 +367,15 @@ function renderMsg(m, suppressTts) {
   const b = document.createElement('div');
   const tag = m.type === 'proactive' ? ' · 主动消息' : m.type === 'gift' ? ' · 收下礼物' + (m.toneLabel ? ' · ' + m.toneLabel : '') : '';
   const isStickerOnly = m.type === 'sticker' && m.sticker;
+  const hasImg = !!m.image;
+  const imgHtml = hasImg ? `<img class="msg-img" src="${m.image}" alt="${esc(m.imageLabel || '照片')}" loading="lazy" title="点击查看大图">` : '';
   const bubbleHtml = m.sticker
-    ? `<div class="bubble${isStickerOnly ? ' has-sticker' : ''}">${isStickerOnly ? '' : esc(m.text)}${m.sticker ? `<img class="sticker-img" src="${m.sticker}" alt="表情包">` : ''}</div>`
-    : `<div class="bubble">${esc(m.text)}</div>`;
+    ? `<div class="bubble${isStickerOnly ? ' has-sticker' : ''}">${isStickerOnly ? '' : esc(m.text)}${m.sticker ? `<img class="sticker-img" src="${m.sticker}" alt="表情包">` : ''}${imgHtml}</div>`
+    : `<div class="bubble${hasImg ? ' has-img' : ''}">${esc(m.text)}${imgHtml}</div>`;
   const ops = `<div class="msg-ops">${m.role !== 'user' && m.text && !isStickerOnly ? '<button class="speak">▶ 读</button>' : ''}${m.role !== 'user' ? '<button class="mop regen" title="换一条回复（重新生成）">🔄 重新生成</button>' : ''}<button class="mop edit" title="编辑这条消息">✎</button><button class="mop del" title="删除这条消息">🗑</button></div>`;
   b.innerHTML = `<div class="who">${m.role === 'user' ? '你' : esc(S.character.nickname || S.character.name || '她')} · ${esc(m.at)}${tag}</div>${bubbleHtml}${ops}`;
+  const imgEl = b.querySelector('.msg-img');
+  if (imgEl) imgEl.onclick = () => openImageViewer(m.image, m.imageLabel || '照片');
   const sp = b.querySelector('.speak');
   if (sp) sp.onclick = () => speak(m.text);
   const regen = b.querySelector('.regen');
@@ -451,6 +523,8 @@ function connectSSE() {
       loadDiary();
     } else if (d.type === 'stickers') {
       refreshState().then(() => renderStickers());
+    } else if (d.type === 'gallery') {
+      refreshState().then(() => renderGallery());
     } else if (d.type === 'reload') {
       location.reload();
     }

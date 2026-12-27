@@ -31,6 +31,7 @@ function charFiles(id) {
     character: path.join(dir, 'character.json'),
     look: path.join(dir, 'look.json'),
     diary: path.join(dir, 'diary.json'),
+    gallery: path.join(dir, 'gallery.json'),
   };
 }
 function readJSONFile(file, fallback) {
@@ -139,6 +140,8 @@ if (!Array.isArray(state.gifts)) state.gifts = [];
 if (!Array.isArray(state.milestones)) state.milestones = [];
 let diary = loadJSON('diary', []);
 if (!Array.isArray(diary)) diary = [];
+let gallery = loadJSON('gallery', []);
+if (!Array.isArray(gallery)) gallery = [];
 migrateDiary();
 const save = {
   config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, tts: config.tts, enhance: config.enhance || {}, accessPassword: config.accessPassword || '' }),
@@ -148,6 +151,7 @@ const save = {
   state: () => saveJSON('state', state),
   look: () => saveJSON('look', look),
   diary: () => saveJSON('diary', diary),
+  gallery: () => saveJSON('gallery', gallery),
 };
 
 /* ---------------- 增强层接线（记忆 RAG / 世界书 / 角色卡 / 输出契约 / 诊断） ---------------- */
@@ -160,6 +164,7 @@ function enhAttach() {
       getCharacter: () => character,
       getState: () => state,
       getStickers: () => allStickers().map(s => s.id),
+      getImages: () => availableImages().map(i => i.id),
       callLLM,
     });
     const st = enh.getStore();
@@ -202,6 +207,8 @@ function loadCharacterData(id) {
   if (!Array.isArray(state.milestones)) state.milestones = [];
   diary = loadJSON('diary', []);
   if (!Array.isArray(diary)) diary = [];
+  gallery = loadJSON('gallery', []);
+  if (!Array.isArray(gallery)) gallery = [];
   migrateDiary();
   enhAttach();
 }
@@ -418,6 +425,44 @@ function pickStickerByMood(mood) {
   ];
   for (const [re, id] of map) if (re.test(m)) return id;
   return null;
+}
+
+/* ---------------- 相册 / 她可以发送的图片 ---------------- */
+function isVideoFile(url) { return /\.(mp4|m4v|webm|mov|ogv)(\?|$)/i.test(String(url || '')); }
+function availableImages() {
+  const out = [];
+  for (const g of gallery) {
+    if (g && g.file) out.push({ id: 'g:' + g.id, label: g.label || '相册照片', desc: g.desc || '', file: g.file, source: 'gallery' });
+  }
+  for (const o of (look.wardrobe || [])) {
+    if (!o || !o.file) continue;
+    if (o.kind === 'video' || isVideoFile(o.file)) continue;
+    out.push({ id: 'o:' + o.id, label: '造型「' + (o.label || '日常') + '」', desc: o.desc || '', file: o.file, source: 'outfit' });
+  }
+  if (look.photo && !isVideoFile(look.photo)) out.push({ id: 'p:photo', label: '现在的样子', desc: '', file: look.photo, source: 'photo' });
+  return out;
+}
+function imageById(id) { return availableImages().find(i => i.id === id) || null; }
+/* 她要不要发图：模型在 JSON 里给了 image 就按它发；对方明确要照片时兜底挑一张（尽量不和上一条重复） */
+function pickImageForReply(meta, userText) {
+  const all = availableImages();
+  if (!all.length) return null;
+  const lastImg = [...chat].reverse().find(m => m && m.role === 'assistant' && m.image);
+  const lastId = lastImg ? lastImg.imageId : '';
+  if (meta && meta.image) {
+    const hit = all.find(i => i.id === meta.image);
+    if (hit && hit.id !== lastId) return hit;
+    if (hit) { const other = all.find(i => i.id !== lastId); if (other) return other; }
+  }
+  const t = String(userText || '');
+  const wants = /(发|来|拍|给|看).{0,6}(照片|图片|自拍|图)|看看你|想看你|长什么样|穿.{0,8}(看|发)|换.{0,6}(衣服|造型).{0,6}(看|发)/.test(t);
+  if (!wants) return null;
+  const cur = all.find(i => i.id === 'o:' + look.currentOutfit && i.id !== lastId);
+  if (cur) return cur;
+  const gal = all.filter(i => i.source === 'gallery' && i.id !== lastId);
+  if (gal.length) return gal[Math.floor(Math.random() * gal.length)];
+  const rest = all.filter(i => i.id !== lastId);
+  return rest.length ? rest[Math.floor(Math.random() * rest.length)] : all[0];
 }
 
 /* ---------------- 工具 ---------------- */
@@ -848,7 +893,9 @@ function systemPromptLegacy({ proactiveReason } = {}) {
   }
   const stickerList = allStickers().map(s => s.id + '=' + s.name).join('、');
   p += `\n\n【表情包】你可以偶尔在回复时附带一个表情包（不是每条都带，情绪明显或想撒娇/安慰/道早晚安时用最合适）。可用表情包：${stickerList}。`;
-  p += `\n\n【输出格式】正常用中文口语回复。回复的最后，单独另起一行输出一行 JSON（不要用代码块包裹）：{"affection_delta": 整数-2到3之间表示这条对话让好感度变化多少, "mood": "2-4个字的心情词", "sticker": "表情包id，不想带就填null"}`;
+  p += `\n\n【输出格式】正常用中文口语回复。回复的最后，单独另起一行输出一行 JSON（不要用代码块包裹）：{"affection_delta": 整数-2到3之间表示这条对话让好感度变化多少, "mood": "2-4个字的心情词", "sticker": "表情包id，不想带就填null", "image": "图片id，不想发就填null"}`;
+  const imgList = availableImages().map(i => i.id + '=' + i.label).join('、');
+  if (imgList) p += `\n\n【发图片】对方要照片、想看你穿什么、或你想给他看时，可以发一张图片（不是每条都发，一次最多一张）。可用图片：${imgList}。在 JSON 里用 "image" 字段填图片 id，不想发就填 null。`;
   if (proactiveReason) p += `\n【主动消息】用户现在没有说话，你需要主动发一条消息。原因：${proactiveReason}。结合记忆或最近聊过的话题，只发一条自然的短消息。`;
   return p;
 }
@@ -889,6 +936,7 @@ async function systemPrompt({ proactiveReason, query } = {}) {
       stateLines: stateLinesForPrompt(),
       notes: activeMemories().map(m => ({ text: m.text, pinned: !!m.pinned })),
       stickers: allStickers().map(s => s.id),
+      images: availableImages().map(i => i.id + '=' + i.label),
       intimacyMode: !!config.intimacyMode,
       proactiveReason: proactiveReason || '',
     });
@@ -906,7 +954,12 @@ function historyForLLM(n) {
   const rows = chat
     .filter(m => m && m.role !== 'system' && !m.ephemeral && m.text)
     .slice(-count)
-    .map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.role === 'user' && m.sticker && m.type !== 'sticker' ? m.text + '（附带表情包：' + (m.stickerName || '表情') + '）' : m.text }));
+    .map(m => {
+      let content = m.text || '';
+      if (m.role === 'user' && m.sticker && m.type !== 'sticker') content += '（附带表情包：' + (m.stickerName || '表情') + '）';
+      if (m.role !== 'user' && m.image) content += '（发了一张照片：' + (m.imageLabel || '照片') + '）';
+      return { role: m.role === 'user' ? 'user' : 'assistant', content };
+    });
   const budget = (config.enhance && config.enhance.historyBudget) || 6000;
   return trimHistory(rows, budget);
 }
@@ -1132,7 +1185,8 @@ async function regenLast() {
   const mood = meta.mood || guessMoodFromText(replyText);
   const stickerId = meta.sticker && stickerById(meta.sticker) ? meta.sticker : pickStickerByMood(mood);
   const sticker = stickerId ? stickerById(stickerId) : null;
-  const m = pushMsg('assistant', replyText, { mood, ...(sticker ? { sticker: sticker.file, stickerId: sticker.id } : {}), regenerated: true });
+  const img = pickImageForReply(meta, userText);
+  const m = pushMsg('assistant', replyText, { mood, ...(sticker ? { sticker: sticker.file, stickerId: sticker.id } : {}), ...(img ? { image: img.file, imageId: img.id, imageLabel: img.label, imageSource: img.source } : {}), regenerated: true });
   const delta = meta.affection_delta !== undefined ? (parseInt(meta.affection_delta) || 0) : 0;
   if (delta) state.affection = clamp(state.affection + delta, 0, 100);
   if (mood) state.mood = mood;
@@ -1156,7 +1210,8 @@ async function doChat(userText, extra = {}) {
   const mood = meta.mood || guessMoodFromText(replyText);
   const stickerId = meta.sticker && stickerById(meta.sticker) ? meta.sticker : pickStickerByMood(mood);
   const sticker = stickerId ? stickerById(stickerId) : null;
-  const m = pushMsg('assistant', replyText, { mood, ...(sticker ? { sticker: sticker.file, stickerId: sticker.id } : {}) });
+  const img = pickImageForReply(meta, userText);
+  const m = pushMsg('assistant', replyText, { mood, ...(sticker ? { sticker: sticker.file, stickerId: sticker.id } : {}), ...(img ? { image: img.file, imageId: img.id, imageLabel: img.label, imageSource: img.source } : {}) });
   const delta = meta.affection_delta !== undefined ? (parseInt(meta.affection_delta) || 0) : 0;
   let gain = delta;
   let autoGain = 0;
@@ -1643,7 +1698,7 @@ const server = http.createServer(async (req, res) => {
       followups: state.followups, gifts: state.gifts, giftCatalog: GIFTS,
       diaryCount: diary.length,
       hasPassword: !!config.accessPassword,
-      activeId, characters: listCharacters(), stickers: allStickers(),
+      activeId, characters: listCharacters(), stickers: allStickers(), gallery,
     });
   }
   /* ---- 多角色 ---- */
@@ -1651,7 +1706,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/characters/switch' && req.method === 'POST') {
     const { id } = await body(req);
     if (!index.list.some(c => c.id === id)) return json(res, 404, { error: '角色不存在' });
-    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary();
+    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery();
     loadCharacterData(id);
     broadcast({ type: 'reload' });
     return json(res, 200, { ok: true, activeId });
@@ -1659,7 +1714,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/characters/create' && req.method === 'POST') {
     const d = await body(req);
     const id = createCharacter(d);
-    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary();
+    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery();
     loadCharacterData(id);
     broadcast({ type: 'reload' });
     return json(res, 200, { ok: true, id, activeId });
@@ -1682,7 +1737,7 @@ const server = http.createServer(async (req, res) => {
     if (!card || typeof card !== 'object' || (!card.name && !(card.data && card.data.name))) return json(res, 400, { error: '不是有效的角色卡' });
     const avatar = d.avatar && String(d.avatar).startsWith('data:image/') ? d.avatar : '';
     const id = importStCard(card, avatar);
-    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary();
+    save.character(); save.chat(); save.memory(); save.state(); save.look(); save.diary(); save.gallery();
     loadCharacterData(id);
     broadcast({ type: 'reload' });
     return json(res, 200, { ok: true, id, activeId, name: (card.data && card.data.name) || card.name });
@@ -1748,6 +1803,40 @@ const server = http.createServer(async (req, res) => {
       return json(res, 502, { error: '模型接口调用失败：' + ((e && e.message) || '未知错误') });
     }
   }
+
+  /* ---- 相册（她会从相册和图片造型里挑图发给你） ---- */
+  if (p === '/api/gallery' && req.method === 'GET') return json(res, 200, { images: gallery });
+  if (p === '/api/gallery/add' && req.method === 'POST') {
+    const d = await body(req);
+    if (d.__tooLarge) return json(res, 413, { error: '文件太大了（上限约 60MB）' });
+    const info = mediaExt(d.image);
+    if (!info || info.kind !== 'image') return json(res, 400, { error: '需要图片文件（jpg / png / webp / gif）' });
+    const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const saved = saveMedia(d.image, 'gallery-' + activeId + '-' + id);
+    if (!saved) return json(res, 400, { error: '图片保存失败' });
+    const item = { id, label: String(d.label || '').trim().slice(0, 20) || '照片', desc: String(d.desc || '').trim().slice(0, 120), file: saved.url, createdAt: new Date().toISOString() };
+    gallery.push(item); save.gallery();
+    broadcast({ type: 'gallery' });
+    return json(res, 200, { item, images: gallery });
+  }
+  if (p === '/api/gallery/del' && req.method === 'POST') {
+    const { id } = await body(req);
+    const i = gallery.findIndex(g => g.id === id);
+    if (i < 0) return json(res, 404, { error: '照片不存在' });
+    const [removed] = gallery.splice(i, 1);
+    try { const f = path.join(DATA, dataFileName(removed.file)); if (fs.existsSync(f)) fs.unlinkSync(f); } catch {}
+    save.gallery(); broadcast({ type: 'gallery' });
+    return json(res, 200, { images: gallery });
+  }
+  if (p === '/api/gallery/update' && req.method === 'POST') {
+    const { id, label, desc } = await body(req);
+    const g = gallery.find(x => x.id === id);
+    if (!g) return json(res, 404, { error: '照片不存在' });
+    if (typeof label === 'string') g.label = label.trim().slice(0, 20) || g.label;
+    if (typeof desc === 'string') g.desc = desc.trim().slice(0, 120);
+    save.gallery(); broadcast({ type: 'gallery' });
+    return json(res, 200, { item: g, images: gallery });
+  }
   if (p === '/api/diary' && req.method === 'GET') return json(res, 200, diary);
   if (p === '/api/diary/generate' && req.method === 'POST') {
     const entry = await writeDiary(now().toISOString().slice(0, 10));
@@ -1800,7 +1889,8 @@ const server = http.createServer(async (req, res) => {
     } else text = giftLocalReply(gift, tone);
     const stickerId = meta.sticker && stickerById(meta.sticker) ? meta.sticker : pickStickerByMood(tone.mood);
     const sticker = stickerId ? stickerById(stickerId) : null;
-    const m = pushMsg('assistant', text, { type: 'gift', gift: gift.id, tone: tone.key, toneLabel: tone.label, mood: tone.mood, ...(sticker ? { sticker: sticker.file, stickerId: sticker.id } : {}) });
+    const img = pickImageForReply(meta, '');
+    const m = pushMsg('assistant', text, { type: 'gift', gift: gift.id, tone: tone.key, toneLabel: tone.label, mood: tone.mood, ...(sticker ? { sticker: sticker.file, stickerId: sticker.id } : {}), ...(img ? { image: img.file, imageId: img.id, imageLabel: img.label, imageSource: img.source } : {}) });
     return json(res, 200, { message: m, tone: tone.label, affection: Math.round(state.affection), gifts: state.gifts });
   }
   if (p === '/api/export' && req.method === 'GET') {

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <title>AI 女友</title>
 <link rel="icon" href="/images/avatar.jpg">
-<link rel="stylesheet" href="/style.css?v=20261227">
+<link rel="stylesheet" href="/style.css?v=20261228">
 </head>
 <body>
 <header>
@@ -52,6 +52,7 @@
     <div class="row" style="margin-top:10px">
       <button id="btnAvatarUp">换头像</button>
       <button id="btnPhotoUp">换形象照</button>
+      <button id="btnGallery">📷 相册</button>
     </div>
     <input type="file" id="imgPick" accept="image/*,video/*" hidden>
     <input type="file" id="outfitFile" accept="image/*,video/*" hidden>
@@ -345,6 +346,20 @@
   </form>
 </dialog>
 
+<!-- 相册（她会发这些照片） -->
+<dialog id="dlgGallery">
+  <form method="dialog" class="dlg">
+    <h2>相册</h2>
+    <p class="hint" style="margin:0 0 10px">这里放你想让她发给你的照片（自拍、日常照等）。聊天时你让她「发张照片」，或者她自己想给你看时，会从相册和图片造型里挑一张发过来；点照片可以看大图。</p>
+    <div id="galleryGrid" class="gallery-grid"></div>
+    <input type="file" id="galleryFile" accept="image/*" multiple hidden>
+    <div class="dlg-ops">
+      <button type="button" id="btnGalleryAdd" class="primary">＋ 上传照片</button>
+      <button type="button" id="btnGalleryClose" class="ghost">关闭</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- 新建角色 -->
 <dialog id="dlgNewChar">
   <form method="dialog" class="dlg">
@@ -377,7 +392,7 @@
   </form>
 </dialog>
 
-<script src="/app.js?v=20261227"></script>
+<script src="/app.js?v=20261228"></script>
 <script>
 (function () {
   function check() {
