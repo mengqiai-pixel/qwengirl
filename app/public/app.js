@@ -53,6 +53,20 @@ async function refreshState() {
   const r = await fetch('/api/state');
   S = await r.json();
 }
+function applyChatBackground() {
+  const chat = document.querySelector('.chat');
+  if (!chat) return;
+  const on = localStorage.getItem('zx.chatbg') !== '0';
+  const loc = (S.now && S.now.location || '').trim();
+  const sc = on && loc ? (S.scenes || []).find(x => x.name === loc && x.image) : null;
+  if (sc) {
+    chat.classList.add('has-bg');
+    chat.style.setProperty('--chat-bg', 'url("' + sc.image + '")');
+  } else {
+    chat.classList.remove('has-bg');
+    chat.style.removeProperty('--chat-bg');
+  }
+}
 function renderAll() {
   $('charName').textContent = S.character.name + ' · ' + S.character.nickname;
   const nick = S.character.nickname || S.character.name || '她';
@@ -71,6 +85,7 @@ function renderAll() {
   renderStoryBanner();
   renderNow();
   renderScenes();
+  applyChatBackground();
   $('btnTts').classList.toggle('on', ttsAuto);
   $('btnTts').innerHTML = (ttsAuto ? '🔊' : '🔇') + '<span class="lbl"> 语音</span>';
 }
@@ -476,6 +491,8 @@ function renderNow() {
   const at = n.at ? new Date(n.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
   card.innerHTML = `<div class="now-chips">${bits.length ? bits.join('') : '<span class="hint">还没有记录此刻的状态，点「✎ 更新状态」写一条，或者聊几句让她自己更新。</span>'}</div>
     <div class="now-foot"><span class="hint">${at ? '更新于 ' + esc(at) : ''}</span><button type="button" id="btnNowEdit" class="small">✎ 更新状态</button></div>`;
+  const cb = $('chkChatBg');
+  if (cb) cb.checked = localStorage.getItem('zx.chatbg') !== '0';
   card.querySelector('#btnNowEdit').onclick = () => {
     $('nowLocation').value = n.location || '';
     $('nowActivity').value = n.activity || '';
@@ -551,6 +568,7 @@ if ($('btnNow')) $('btnNow').onclick = async () => {
   $('dlgNow').showModal();
 };
 if ($('btnNowClose')) $('btnNowClose').onclick = () => $('dlgNow').close();
+if ($('chkChatBg')) $('chkChatBg').onchange = e => { localStorage.setItem('zx.chatbg', e.target.checked ? '1' : '0'); applyChatBackground(); };
 if ($('btnNowCancel')) $('btnNowCancel').onclick = () => { $('nowEdit').hidden = true; };
 if ($('btnNowSave')) $('btnNowSave').onclick = async () => {
   const r = await fetch('/api/status/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: $('nowLocation').value.trim(), activity: $('nowActivity').value.trim(), expression: $('nowExpression').value.trim(), note: $('nowNote').value.trim() }) });
@@ -1013,9 +1031,9 @@ function connectSSE() {
     } else if (d.type === 'gallery') {
       refreshState().then(() => renderGallery());
     } else if (d.type === 'status') {
-      refreshState().then(() => renderNow());
+      refreshState().then(() => { renderNow(); applyChatBackground(); });
     } else if (d.type === 'scenes') {
-      refreshState().then(() => { renderScenes(); renderNow(); });
+      refreshState().then(() => { renderScenes(); renderNow(); applyChatBackground(); });
     } else if (d.type === 'story') {
       refreshState().then(() => { renderStories(); renderStoryBanner(); });
     } else if (d.type === 'reload') {

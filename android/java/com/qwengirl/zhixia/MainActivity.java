@@ -26,7 +26,7 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
     private static final String PREFS = "zhixia";
     private static final String KEY_URL = "server_url";
-    private static final String DEFAULT_URL = "https://old-tunnel.go.example.com";
+    private static final String DEFAULT_URL = "https://your-server.example.com";
     private static final int REQ_FILE = 1001;
     private static final int REQ_AUDIO = 1002;
 
