@@ -489,8 +489,11 @@ function renderNow() {
   if (outfit) bits.push(`<span class="now-chip">👗 ${esc(outfit)}</span>`);
   if (n.note) bits.push(`<span class="now-chip">📝 ${esc(n.note)}</span>`);
   const at = n.at ? new Date(n.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  const sceneChips = (S.scenes || []).map(sc => `<button type="button" class="now-scene-chip${sc.name === (n.location || '') ? ' on' : ''}" data-id="${esc(sc.id)}">${esc(sc.name)}</button>`).join('');
   card.innerHTML = `<div class="now-chips">${bits.length ? bits.join('') : '<span class="hint">还没有记录此刻的状态，点「✎ 更新状态」写一条，或者聊几句让她自己更新。</span>'}</div>
+    ${(S.scenes || []).length ? `<div class="now-scenes"><span class="hint">切换场景：</span>${sceneChips}</div>` : ''}
     <div class="now-foot"><span class="hint">${at ? '更新于 ' + esc(at) : ''}</span><button type="button" id="btnNowEdit" class="small">✎ 更新状态</button></div>`;
+  card.querySelectorAll('.now-scene-chip').forEach(b => { b.onclick = () => switchScene(b.dataset.id); });
   const cb = $('chkChatBg');
   if (cb) cb.checked = localStorage.getItem('zx.chatbg') !== '0';
   card.querySelector('#btnNowEdit').onclick = () => {
@@ -522,13 +525,16 @@ function renderScenes() {
   box.innerHTML = '';
   list.forEach(sc => {
     const d = document.createElement('div');
-    d.className = 'scene-card';
+    const isCur = (S.now && S.now.location || '') === sc.name;
+    d.className = 'scene-card' + (isCur ? ' cur' : '');
     d.innerHTML = `${sc.image ? `<img src="${sc.image}" alt="${esc(sc.name)}" loading="lazy">` : '<div class="scene-noimg">🏞</div>'}
       <div class="scene-main">
-        <div class="scene-head"><b>${esc(sc.name)}</b><span class="sc-badge">${esc(SCENE_CATS[sc.category] || '外出')}</span><button type="button" class="scene-fav" title="收藏置顶">${sc.favorite ? '★' : '☆'}</button></div>
+        <div class="scene-head"><b>${esc(sc.name)}</b><span class="sc-badge">${esc(SCENE_CATS[sc.category] || '外出')}</span>${isCur ? '<span class="scene-cur">当前所在</span>' : ''}<button type="button" class="scene-fav" title="收藏置顶">${sc.favorite ? '★' : '☆'}</button></div>
         ${sc.description ? `<div class="scene-desc">${esc(sc.description)}</div>` : ''}
-        <div class="scene-ops"><button type="button" class="scene-edit">编辑</button><button type="button" class="scene-del">删除</button></div>
+        <div class="scene-ops">${isCur ? '' : '<button type="button" class="scene-go">切到这里</button>'}<button type="button" class="scene-edit">编辑</button><button type="button" class="scene-del">删除</button></div>
       </div>`;
+    const go = d.querySelector('.scene-go');
+    if (go) go.onclick = () => switchScene(sc.id);
     if (sc.image) d.querySelector('img').onclick = () => openImageViewer(sc.image, sc.name);
     d.querySelector('.scene-fav').onclick = () => scenePost('/api/scenes/favorite', { id: sc.id });
     d.querySelector('.scene-edit').onclick = () => openSceneForm(sc);
@@ -539,6 +545,14 @@ function renderScenes() {
     };
     box.appendChild(d);
   });
+}
+async function switchScene(id) {
+  const sc = (S.scenes || []).find(x => x.id === id);
+  if (!sc) return;
+  const r = await fetch('/api/status/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: sc.name }) });
+  if (!r.ok) { alert('切换场景失败'); return; }
+  await refreshState();
+  renderNow(); renderScenes(); applyChatBackground();
 }
 async function scenePost(url, payload) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });

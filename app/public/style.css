@@ -663,3 +663,13 @@ dialog.drop-hover{outline:2px dashed var(--accent);outline-offset:-6px;backgroun
 /* ---------- 聊天背景：当前场景图 ---------- */
 .chat.has-bg{background-image:linear-gradient(rgba(255,253,248,.82),rgba(255,253,248,.82)),var(--chat-bg);background-size:cover;background-position:center;background-repeat:no-repeat}
 [data-theme="dark"] .chat.has-bg{background-image:linear-gradient(rgba(28,24,20,.82),rgba(28,24,20,.82)),var(--chat-bg)}
+
+/* ---------- 此刻的她：切换场景 ---------- */
+.now-scenes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.now-scenes .hint{margin:0}
+.now-scene-chip{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink-2);cursor:pointer}
+.now-scene-chip:hover{border-color:var(--khaki);color:var(--accent)}
+.now-scene-chip.on{background:var(--accent);border-color:transparent;color:#fff}
+.scene-card.cur{border-color:var(--khaki);background:var(--accent-soft)}
+.scene-cur{font-size:11px;padding:1px 8px;border-radius:99px;background:var(--accent);color:#fff;white-space:nowrap}
+.scene-ops .scene-go{background:linear-gradient(135deg,var(--khaki),var(--accent));color:#fff;border-color:transparent}
