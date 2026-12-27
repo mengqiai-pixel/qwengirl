@@ -26,7 +26,7 @@ description: 开发、调试、部署「林知夏 · 夏夏」AI 女友小程序
 ## 部署到服务器（Altare 免费沙箱）
 
 - SSH：`ssh -p 2222 root@your-server-ip`（公钥 `<ssh-key>` 已加）；程序在 `<app-dir>/app`；Node 22 在 `/opt/node`。
-- 公网地址：`https://your-server.example.com`（Altare Tunnel，转发到沙箱 `localhost:3456`）；访问密码在服务器本地配置里（不入库）。
+- 公网地址：`https://old-tunnel.go.example.com`（Altare Tunnel，转发到沙箱 `localhost:3456`）；访问密码在服务器本地配置里（不入库）。
 - 启停脚本（沙箱无 systemd）：`bash <app-dir>/start.sh`（服务+隧道+保活守护）、`stop.sh`、`status.sh`、`clean.sh`、`restart-tunnel.sh`。
 - 更新代码：`scp -P 2222 server.js root@your-server-ip:<app-dir>/app/`，前端文件放 `public/`；然后 `ssh ... 'bash <app-dir>/start.sh'`（**单独执行**，别在同一条命令里带 `qwengirl-watch`/`altr tunnel`/`node server.js` 字样）。
 - 不要用本地 `data/` 覆盖服务器 `data/`（服务器是线上数据）；只传代码文件。
