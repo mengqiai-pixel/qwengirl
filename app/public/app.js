@@ -34,7 +34,7 @@ let diaryCache = [];
 
 /* ---------- 初始化 ---------- */
 async function boot() {
-  applyTheme(localStorage.getItem('zx.theme') || 'light');
+  applyTheme(localStorage.getItem('zx.theme') || 'dark');
   if (window.matchMedia('(max-width: 820px)').matches) { $('input').rows = 1; }
   await refreshState();
   renderAll();
