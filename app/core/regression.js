@@ -223,7 +223,7 @@ function block(src, startRe, endRe) {
   has('聊天前会触发每日换装', /async function doChat\(userText, extra = \{\}\) \{\s*autoPickOutfit\(\);/);
   has('启动时触发每日换装', /server\.listen\(PORT, HOST, \(\) => \{\s*autoPickOutfit\(\);/);
   has('手动随机换装接口存在', /p === '\/api\/wardrobe\/random' && req\.method === 'POST'/);
-  has('配置保存包含 autoOutfit', /autoOutfit: config\.autoOutfit \|\| \{ enabled: true \}, tts: config\.tts/);
+  has('配置保存包含 autoOutfit', /autoOutfit: config\.autoOutfit \|\| \{ enabled: true \}, media: config\.media \|\| \{\}, tts: config\.tts/);
   has('/api/config 支持 autoOutfit', /if \(d\.autoOutfit\) config\.autoOutfit = \{ enabled: d\.autoOutfit\.enabled !== false \};/);
   has('设置里有「每天自己随机换一套衣服」开关', /id="cfgAutoOutfit"/, htmlSrc);
   has('衣橱有「随机换一套」按钮', /id="btnRandomOutfit"/, htmlSrc);

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <title>AI 女友</title>
 <link rel="icon" href="/images/avatar.jpg">
-<link rel="stylesheet" href="/style.css?v=20261239">
+<link rel="stylesheet" href="/style.css?v=20261240">
 </head>
 <body>
 <header>
@@ -87,6 +87,7 @@
     <form id="form">
       <textarea id="input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
       <button type="button" id="btnSticker" title="表情包">😊</button>
+      <button type="button" id="btnMediaGen" title="让她画一张（生图）">🎨</button>
       <button type="button" id="btnMic" title="语音输入" hidden>🎤</button>
       <button type="submit" id="sendBtn">发送</button>
     </form>
@@ -178,6 +179,12 @@
           <input type="file" id="backupFile" accept=".zip,application/zip" hidden>
         </div>
         <p class="hint" id="backupHint">把角色资料、聊天、记忆、相册、衣橱、场景、语音参考音频打包成一个 zip 下载；导入时可以选择覆盖当前角色或新建一个角色。</p>
+        <h3>自动备份（轮换）</h3>
+        <div class="row">
+          <button type="button" id="btnBackupNow" class="small">立即备份</button>
+          <button type="button" id="btnBackupRestore" class="small">从最近备份恢复</button>
+        </div>
+        <p class="hint" id="autoBackupHint">启动时和每 6 小时自动备份一次状态数据（保留最近 12 份，不含图片/视频/语音大文件）。</p>
         <div class="row" style="margin-top:8px">
           <label class="grow">访问密码（远程访问用，留空=不修改）<input id="cfgAccessPw" type="password" autocomplete="new-password" placeholder="未设置"></label>
           <button type="button" id="btnClearAccessPw" class="small ghost">清除密码</button>
@@ -589,7 +596,7 @@
   </form>
 </dialog>
 
-<script src="/app.js?v=20261239"></script>
+<script src="/app.js?v=20261240"></script>
 <script>
 (function () {
   function check() {

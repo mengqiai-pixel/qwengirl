@@ -893,13 +893,14 @@ function renderMsg(m, suppressTts) {
   const tag = m.type === 'proactive' ? ' · 主动消息' : m.type === 'gift' ? ' · 收下礼物' + (m.toneLabel ? ' · ' + m.toneLabel : '') : '';
   const isStickerOnly = m.type === 'sticker' && m.sticker;
   const hasImg = !!m.image;
-  const imgHtml = hasImg ? `<img class="msg-img" src="${m.image}" alt="${esc(m.imageLabel || '照片')}" loading="lazy" title="点击查看大图">` : '';
+  const hasVid = !!m.video;
+  const imgHtml = hasImg ? `<img class="msg-img" src="${m.image}" alt="${esc(m.imageLabel || '照片')}" loading="lazy" title="点击查看大图">` : (hasVid ? `<video class="msg-img" src="${m.video}" controls playsinline muted loop preload="metadata" title="${esc(m.videoLabel || '视频')}"></video>` : '');
   const bubbleHtml = m.sticker
     ? `<div class="bubble${isStickerOnly ? ' has-sticker' : ''}">${isStickerOnly ? '' : esc(m.text)}${m.sticker ? `<img class="sticker-img" src="${m.sticker}" alt="表情包">` : ''}${imgHtml}</div>`
-    : `<div class="bubble${hasImg ? ' has-img' : ''}">${esc(m.text)}${imgHtml}</div>`;
+    : `<div class="bubble${hasImg || hasVid ? ' has-img' : ''}">${esc(m.text)}${imgHtml}</div>`;
   const ops = `<div class="msg-ops">${m.role !== 'user' && m.text && !isStickerOnly ? '<button class="speak">▶ 读</button>' : ''}${m.role !== 'user' ? '<button class="mop regen" title="换一条回复（重新生成）">🔄 重新生成</button>' : ''}<button class="mop edit" title="编辑这条消息">✎</button><button class="mop del" title="删除这条消息">🗑</button></div>`;
   b.innerHTML = `<div class="who">${m.role === 'user' ? '你' : esc(S.character.nickname || S.character.name || '她')} · ${esc(m.at)}${tag}</div>${bubbleHtml}${ops}`;
-  const imgEl = b.querySelector('.msg-img');
+  const imgEl = b.querySelector('img.msg-img');
   if (imgEl) imgEl.onclick = () => openImageViewer(m.image, m.imageLabel || '照片');
   const sp = b.querySelector('.speak');
   if (sp) sp.onclick = () => speak(m.text);
@@ -1056,6 +1057,10 @@ function connectSSE() {
       refreshState().then(() => { renderScenes(); renderNow(); applyChatBackground(); });
     } else if (d.type === 'story') {
       refreshState().then(() => { renderStories(); renderStoryBanner(); });
+    } else if (d.type === 'media') {
+      const j = d.job || {};
+      if (j.status === 'failed') { document.getElementById('pendingMsg')?.remove(); alert('生成失败：' + (j.error || '未知错误')); }
+      else if (j.status === 'cancelled') document.getElementById('pendingMsg')?.remove();
     } else if (d.type === 'reload') {
       location.reload();
     }
@@ -1644,6 +1649,7 @@ $('btnSettings').onclick = async () => {
   $('cfgContext').value = st.contextCount || 16;
   $('cfgIntimacy').checked = !!st.intimacyMode;
   $('cfgAutoOutfit').checked = (st.autoOutfit || {}).enabled !== false;
+  loadAutoBackups();
   const ca = st.chatAffection || {};
   $('cfgChatAff').checked = ca.enabled !== false;
   $('cfgChatAffStep').value = ca.step || 1;
@@ -1933,6 +1939,39 @@ async function loadBackupHint() {
   } catch {}
 }
 if ($('btnBackupExport')) $('btnBackupExport').onclick = () => { window.location.href = '/api/backup/export'; };
+async function loadAutoBackups() {
+  try {
+    const j = await (await fetch('/api/backups')).json();
+    const list = j.backups || [];
+    const hint = $('autoBackupHint');
+    if (hint) hint.textContent = list.length
+      ? ('已有 ' + list.length + ' 份自动备份，最近：' + list[0].name.replace(/^backup-/, '').replace(/\.zip$/, '') + '（' + Math.max(1, Math.round(list[0].size / 1024)) + ' KB）')
+      : '还没有自动备份，点「立即备份」生成一份。';
+  } catch {}
+}
+if ($('btnBackupNow')) $('btnBackupNow').onclick = async () => {
+  const r = await fetch('/api/backups/create', { method: 'POST' });
+  const j = await r.json();
+  if (!r.ok) { alert(j.error || '备份失败'); return; }
+  await loadAutoBackups();
+  alert('已备份：' + j.backup.name);
+};
+if ($('btnBackupRestore')) $('btnBackupRestore').onclick = async () => {
+  if (!confirm('用最近一份自动备份恢复？当前未备份的改动会被覆盖。')) return;
+  const r = await fetch('/api/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+  const j = await r.json();
+  if (!r.ok) { alert(j.error || '恢复失败'); return; }
+  alert('已恢复：' + j.name + '（' + j.restored + ' 个文件），页面将刷新');
+  location.reload();
+};
+if ($('btnMediaGen')) $('btnMediaGen').onclick = async () => {
+  const prompt = window.prompt('想让她画什么？（例如：雨天的咖啡店窗边）');
+  if (!prompt || !prompt.trim()) return;
+  const r = await fetch('/api/media/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'image', prompt: prompt.trim() }) });
+  const j = await r.json();
+  if (!r.ok) { alert(j.error || '下单失败'); return; }
+  renderPending('（正在画：' + prompt.trim().slice(0, 30) + '）');
+};
 if ($('btnBackupImport')) $('btnBackupImport').onclick = () => $('backupFile').click();
 if ($('backupFile')) $('backupFile').onchange = async e => {
   const f = e.target.files[0];

@@ -9,6 +9,8 @@ const { spawn } = require('child_process');
 const enh = require('./core');
 const { trimHistory } = require('./core/promptkit');
 const { stripImageNote } = require('./core/outputkit');
+const storekit = require('./core/storekit');
+const mediakit = require('./core/mediakit');
 
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
@@ -38,12 +40,10 @@ function charFiles(id) {
   };
 }
 function readJSONFile(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch { return typeof fallback === 'function' ? fallback() : fallback; }
+  return storekit.readJSONSafe(file, fallback);
 }
 function writeJSONFile(file, val) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(val, null, 2), 'utf8');
+  storekit.writeFileAtomic(file, JSON.stringify(val, null, 2));
 }
 /* 首次启动：把旧版单角色数据迁移到 characters/zhixia/ */
 function migrateLegacy() {
@@ -87,6 +87,7 @@ const DEFAULT_CONFIG = {
   intimacyMode: false,
   chatAffection: { enabled: true, step: 1, dailyCap: 20 },
   autoOutfit: { enabled: true },
+  media: { enabled: true, provider: 'mock', endpoint: '', key: '', model: 'gpt-image-1', videoModel: '', timeoutMs: 120000 },
   tts: { voice: 'zh-CN-XiaoxiaoNeural', rate: '+8%', pitch: '+0Hz' },
   accessPassword: '',
 };
@@ -182,7 +183,7 @@ if (!state.now || typeof state.now !== 'object') state.now = { location: '', act
 if (!Array.isArray(state.statusHistory)) state.statusHistory = [];
 migrateDiary();
 const save = {
-  config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true }, tts: config.tts, enhance: config.enhance || {}, accessPassword: config.accessPassword || '' }),
+  config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true }, media: config.media || {}, tts: config.tts, enhance: config.enhance || {}, accessPassword: config.accessPassword || '' }),
   character: () => saveJSON('character', character),
   chat: () => (activeStory() ? saveJSON('stories', stories) : saveJSON('chat', chat)),
   memory: () => saveJSON('memory', memories),
@@ -198,7 +199,7 @@ function backupLog() { try { const a = JSON.parse(fs.readFileSync(BACKUP_LOG_FIL
 function pushBackupLog(entry) {
   try {
     const a = backupLog(); a.unshift(entry);
-    fs.writeFileSync(BACKUP_LOG_FILE, JSON.stringify(a.slice(0, 20), null, 2));
+    storekit.writeFileAtomic(BACKUP_LOG_FILE, JSON.stringify(a.slice(0, 20), null, 2));
   } catch {}
 }
 
@@ -421,7 +422,7 @@ function makeInitialAvatar(name, id) {
   const ch = (name || '?').trim().slice(0, 1) || '?';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3E2D5"/><stop offset="1" stop-color="#C8A488"/></linearGradient></defs><rect width="240" height="240" fill="url(#g)"/><text x="120" y="150" text-anchor="middle" font-size="110" font-weight="700" fill="#FFFDF8" font-family="Microsoft YaHei, PingFang SC, sans-serif">${ch.replace(/[<>&]/g, '')}</text></svg>`;
   const file = 'avatar-init-' + id + '.svg';
-  fs.writeFileSync(path.join(DATA, file), svg, 'utf8');
+  storekit.writeFileAtomic(path.join(DATA, file), svg, { backup: false });
   return '/data-image/' + file;
 }
 function createCharacter({ name, nickname, persona, personality, scenario, speechStyle, examples, schedule, avatar: avatarData }) {
@@ -605,11 +606,11 @@ function importStCard(card, avatarData) {
     }).filter(e => e.text);
     if (entries.length) {
       fs.mkdirSync(f.dir, { recursive: true });
-      fs.writeFileSync(path.join(f.dir, 'worldbook.json'), JSON.stringify({ name: fill(String(book.name || '世界书').trim()) || '世界书', entries }, null, 2), 'utf8');
+      storekit.writeFileAtomic(path.join(f.dir, 'worldbook.json'), JSON.stringify({ name: fill(String(book.name || '世界书').trim()) || '世界书', entries }, null, 2));
     }
   }
   if (ext.card && typeof ext.card === 'object') {
-    fs.writeFileSync(path.join(f.dir, 'card.json'), JSON.stringify(ext.card, null, 2), 'utf8');
+    storekit.writeFileAtomic(path.join(f.dir, 'card.json'), JSON.stringify(ext.card, null, 2));
   }
   return id;
 }
@@ -1621,10 +1622,10 @@ const VOICE_FILE = path.join(VOICE_DIR, 'voices.json');
 const TTS_CLIPS_DIR = path.join(DATA, 'tts-clips');
 const TTS_CLIPS_FILE = path.join(DATA, 'tts-clips.json');
 const TTS_PRESETS_FILE = path.join(DATA, 'tts-presets.json');
-function loadTtsClips() { try { const a = JSON.parse(fs.readFileSync(TTS_CLIPS_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } }
-function saveTtsClips(a) { fs.mkdirSync(TTS_CLIPS_DIR, { recursive: true }); fs.writeFileSync(TTS_CLIPS_FILE, JSON.stringify(a.slice(0, 40), null, 2)); }
-function loadTtsPresets() { try { const a = JSON.parse(fs.readFileSync(TTS_PRESETS_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } }
-function saveTtsPresets(a) { fs.writeFileSync(TTS_PRESETS_FILE, JSON.stringify(a.slice(0, 30), null, 2)); }
+function loadTtsClips() { const a = storekit.readJSONSafe(TTS_CLIPS_FILE, []); return Array.isArray(a) ? a : []; }
+function saveTtsClips(a) { fs.mkdirSync(TTS_CLIPS_DIR, { recursive: true }); storekit.writeFileAtomic(TTS_CLIPS_FILE, JSON.stringify(a.slice(0, 40), null, 2)); }
+function loadTtsPresets() { const a = storekit.readJSONSafe(TTS_PRESETS_FILE, []); return Array.isArray(a) ? a : []; }
+function saveTtsPresets(a) { storekit.writeFileAtomic(TTS_PRESETS_FILE, JSON.stringify(a.slice(0, 30), null, 2)); }
 const ENGINE_ROOT = path.join(ROOT, '..', 'tts-engine');
 const ENGINE_DIR = path.join(ENGINE_ROOT, 'GPT-SoVITS');
 const ENGINE_PY = path.join(ENGINE_DIR, '.venv', 'Scripts', 'python.exe');
@@ -1809,6 +1810,34 @@ function broadcast(obj) {
   for (const res of sseClients) { try { res.write(line); } catch {} }
 }
 
+/* ---------------- 媒体生成（独立模块，聊天服务只下单和展示结果） ---------------- */
+function mediaPublicConfig() {
+  const m = config.media || {};
+  return { enabled: m.enabled !== false, provider: m.provider || 'mock', model: m.model || '', videoModel: m.videoModel || '', hasKey: !!m.key };
+}
+const media = mediakit.createMediaKit({
+  dataDir: DATA,
+  getConfig: () => config,
+  onUpdate: (job) => {
+    broadcast({ type: 'media', job });
+    if (job.status === 'done' && job.deliver === 'chat' && job.result && job.result.file) {
+      const label = String(job.prompt || '').slice(0, 20);
+      if (job.kind === 'video') pushMsg('assistant', '（视频做好了）', { video: job.result.file, videoId: 'media:' + job.id, videoLabel: label, videoSource: 'media' });
+      else pushMsg('assistant', '（画好了）', { image: job.result.file, imageId: 'media:' + job.id, imageLabel: label, imageSource: 'media' });
+    }
+  },
+});
+
+/* 从磁盘重新加载全部状态（恢复备份后调用） */
+function reloadAll() {
+  config = Object.assign({}, DEFAULT_CONFIG, loadJSON('config', {}));
+  index = readJSONFile(INDEX_FILE, { active: activeId, list: [{ id: activeId, createdAt: new Date().toISOString() }] });
+  if (!Array.isArray(index.list) || !index.list.length) index = { active: activeId, list: [{ id: activeId, createdAt: new Date().toISOString() }] };
+  if (!index.list.some(c => c.id === index.active)) index.active = index.list[0].id;
+  customStickersCache = null;
+  loadCharacterData(index.active);
+}
+
 /* ---------------- 静态文件 ---------------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
 function serveStatic(req, res, urlPath) {
@@ -1854,7 +1883,7 @@ function saveMedia(dataUrl, baseName) {
   const info = mediaExt(dataUrl);
   if (!info) return null;
   const name = baseName + '.' + info.ext;
-  fs.writeFileSync(path.join(DATA, name), Buffer.from(String(dataUrl).split(',')[1], 'base64'));
+  storekit.writeFileAtomic(path.join(DATA, name), Buffer.from(String(dataUrl).split(',')[1], 'base64'), { backup: false });
   // 同名但不同扩展名的旧文件清掉（例如先传 png 后传 jpg）
   try {
     for (const f of fs.readdirSync(DATA)) {
@@ -1959,6 +1988,7 @@ const server = http.createServer(async (req, res) => {
       intimacyMode: !!config.intimacyMode,
       chatAffection: config.chatAffection || DEFAULT_CONFIG.chatAffection,
       autoOutfit: config.autoOutfit || { enabled: true },
+      media: mediaPublicConfig(),
       schedule: scheduleOf(character),
       scheduleTemplate: GENERIC_SCHEDULE,
       activity: currentActivity(now().getHours(), now().getMinutes()),
@@ -2045,7 +2075,7 @@ const server = http.createServer(async (req, res) => {
     if (!d.image || !String(d.image).startsWith('data:image/')) return json(res, 400, { error: '需要图片' });
     const id = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     const file = 'sticker-' + id + '.png';
-    fs.writeFileSync(path.join(DATA, file), Buffer.from(String(d.image).split(',')[1], 'base64'));
+    storekit.writeFileAtomic(path.join(DATA, file), Buffer.from(String(d.image).split(',')[1], 'base64'), { backup: false });
     const item = { id, name: (d.name || '表情').trim().slice(0, 12), file: '/data-image/' + file, custom: true, tags: (d.tags || '').split(/[,，\s]+/).filter(Boolean).slice(0, 5) };
     const list = customStickers().slice(); list.push(item); writeJSONFile(STICKER_FILE, list); customStickersCache = list;
     broadcast({ type: 'stickers' });
@@ -2447,10 +2477,10 @@ const server = http.createServer(async (req, res) => {
     for (const e of entries) {
       if (e.name.startsWith('media/')) {
         const fn = path.basename(e.name);
-        if (fn) fs.writeFileSync(path.join(DATA, fn), e.data);
+        if (fn) storekit.writeFileAtomic(path.join(DATA, fn), e.data, { backup: false });
       } else if (e.name.startsWith('voices/')) {
         const fn = path.basename(e.name);
-        if (fn) { fs.mkdirSync(VOICE_DIR, { recursive: true }); fs.writeFileSync(path.join(VOICE_DIR, fn), e.data); }
+        if (fn) { fs.mkdirSync(VOICE_DIR, { recursive: true }); storekit.writeFileAtomic(path.join(VOICE_DIR, fn), e.data, { backup: false }); }
       }
     }
     let targetId;
@@ -2469,7 +2499,7 @@ const server = http.createServer(async (req, res) => {
       if (!rel || rel.includes('..')) continue;
       const fp = path.join(dir, rel);
       fs.mkdirSync(path.dirname(fp), { recursive: true });
-      fs.writeFileSync(fp, e.data);
+      storekit.writeFileAtomic(fp, e.data, { backup: false });
     }
     if (mode === 'overwrite') {
       loadCharacterData(activeId);
@@ -2482,6 +2512,53 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true, mode, activeId: targetId, name: manifest.name || '' });
   }
   if (p === '/api/backup/log' && req.method === 'GET') return json(res, 200, { log: backupLog() });
+  /* ---- 自动备份轮换 / 校验 / 恢复 ---- */
+  if (p === '/api/backups' && req.method === 'GET') return json(res, 200, { backups: storekit.listBackups(path.join(DATA, 'backups')), keep: 12 });
+  if (p === '/api/backups/create' && req.method === 'POST') {
+    try {
+      const r = storekit.snapshotDir(DATA, { keep: 12, label: 'manual' });
+      return json(res, 200, { ok: true, backup: r, backups: storekit.listBackups(path.join(DATA, 'backups')) });
+    } catch (e) { return json(res, 500, { error: '备份失败：' + e.message }); }
+  }
+  if (p === '/api/backups/restore' && req.method === 'POST') {
+    const { name } = await body(req);
+    const list = storekit.listBackups(path.join(DATA, 'backups'));
+    const hit = list.find(b => b.name === name) || list[0];
+    if (!hit) return json(res, 404, { error: '还没有备份' });
+    try {
+      const r = storekit.restoreBackup(path.join(DATA, 'backups', hit.name), DATA);
+      reloadAll();
+      broadcast({ type: 'reload' });
+      return json(res, 200, { ok: true, name: hit.name, restored: r.restored });
+    } catch (e) { return json(res, 400, { error: '恢复失败：' + e.message }); }
+  }
+  if (p === '/api/backups/verify' && req.method === 'POST') return json(res, 200, storekit.verifyDir(DATA));
+  /* ---- 媒体生成：下单 / 查询 / 取消 / 重试 ---- */
+  if (p === '/api/media/generate' && req.method === 'POST') {
+    const d = await body(req);
+    if ((config.media || {}).enabled === false) return json(res, 400, { error: '媒体生成已关闭' });
+    try { return json(res, 200, { job: media.enqueue({ kind: d.kind, prompt: d.prompt, deliver: d.deliver, chatId: d.chatId }) }); }
+    catch (e) { return json(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/media/jobs' && req.method === 'GET') return json(res, 200, { jobs: media.list(), running: media.running, config: mediaPublicConfig() });
+  if (p.startsWith('/api/media/job/') && req.method === 'GET') {
+    const job = media.get(decodeURIComponent(p.slice('/api/media/job/'.length)));
+    if (!job) return json(res, 404, { error: '任务不存在' });
+    return json(res, 200, { job });
+  }
+  if (p === '/api/media/cancel' && req.method === 'POST') {
+    const { id } = await body(req);
+    const job = media.cancel(id);
+    if (!job) return json(res, 404, { error: '任务不存在' });
+    return json(res, 200, { job });
+  }
+  if (p === '/api/media/retry' && req.method === 'POST') {
+    const { id } = await body(req);
+    const job = media.retry(id);
+    if (!job) return json(res, 400, { error: '只有失败的任务可以重试' });
+    return json(res, 200, { job });
+  }
+  if (p === '/api/media/clear' && req.method === 'POST') { media.clear(); return json(res, 200, { ok: true }); }
   if (p === '/api/export' && req.method === 'GET') {
     const data = { version: 2, exportedAt: now().toISOString(), chat, memories, state, look, character, diary, stories, scenes, config: { proactive: config.proactive, tts: config.tts, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true } } };
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="zhixia-archive.json"' });
@@ -2682,6 +2759,7 @@ const server = http.createServer(async (req, res) => {
       config.chatAffection = { enabled: ca.enabled !== false, step: clamp(parseInt(ca.step) || 1, 1, 5), dailyCap: clamp(parseInt(ca.dailyCap) || 0, 0, 100) };
     }
     if (d.enhance) { config.enhance = Object.assign({}, config.enhance || {}, d.enhance); enhAttach(); }
+    if (d.media) config.media = Object.assign({}, DEFAULT_CONFIG.media, config.media || {}, d.media);
     if (d.accessPassword !== undefined) config.accessPassword = String(d.accessPassword || '').trim().slice(0, 64);
     if (d.character) {
       const c = d.character;
@@ -2863,7 +2941,7 @@ const server = http.createServer(async (req, res) => {
       const ext = /wav/.test(out.mime) ? 'wav' : 'mp3';
       const id = 'tc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
       fs.mkdirSync(TTS_CLIPS_DIR, { recursive: true });
-      fs.writeFileSync(path.join(TTS_CLIPS_DIR, id + '.' + ext), out.audio);
+      storekit.writeFileAtomic(path.join(TTS_CLIPS_DIR, id + '.' + ext), out.audio, { backup: false });
       const clip = { id, text, voice: d.voice || config.tts.voice, rate: d.rate || config.tts.rate, pitch: d.pitch || config.tts.pitch, ext, at: now().toISOString() };
       const clips = loadTtsClips(); clips.unshift(clip); saveTtsClips(clips);
       return json(res, 200, { clip, clips: clips.slice(0, 40) });
@@ -2929,7 +3007,7 @@ const server = http.createServer(async (req, res) => {
     if (!/^[a-z0-9]+$/.test(ext)) ext = 'bin';
     const id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     const rawFile = path.join(VOICE_DIR, 'raw-' + id + '.' + ext);
-    fs.writeFileSync(rawFile, Buffer.from(String(d.audio).split(',')[1], 'base64'));
+    storekit.writeFileAtomic(rawFile, Buffer.from(String(d.audio).split(',')[1], 'base64'), { backup: false });
     const wavFile = 'voice-' + id + '.wav';
     const wavPath = path.join(VOICE_DIR, wavFile);
     let duration = 0;
@@ -3079,6 +3157,8 @@ const HOST = process.env.HOST || '0.0.0.0';
 const PORT = parseInt(process.env.PORT, 10) || 3456;
 server.listen(PORT, HOST, () => {
   autoPickOutfit();
+  try { storekit.snapshotDir(DATA, { keep: 12, label: 'auto' }); } catch (e) { console.warn('[备份] 启动自动备份失败：' + e.message); }
+  setInterval(() => { try { storekit.snapshotDir(DATA, { keep: 12, label: 'auto' }); } catch {} }, 6 * 3600 * 1000);
   console.log('林知夏已上线 → http://127.0.0.1:' + PORT);
   try {
     const os = require('os');
