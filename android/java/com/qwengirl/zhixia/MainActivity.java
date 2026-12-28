@@ -84,9 +84,9 @@ public class MainActivity extends Activity {
         s.setGeolocationEnabled(false);
         s.setSaveFormData(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.8");
+        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.9");
         web.setBackgroundColor(Color.parseColor("#FAF5EC"));
-        web.addJavascriptInterface(new VoiceBridge(), "ZhixiaNative");
+        web.addJavascriptInterface(new VoiceBridge(this), "ZhixiaNative");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -394,31 +394,43 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
-    /* 网页里的语音输入：WebView 不支持 Web Speech API，这里用系统 SpeechRecognizer 兜底 */
-    private final class VoiceBridge {
+    /* 网页里的语音输入：WebView 不支持 Web Speech API，这里用系统 SpeechRecognizer 兜底。
+     * 注意：这个类必须是 public static（WebView 用反射调用 @JavascriptInterface 方法，私有内部类会静默失败） */
+    public static final class VoiceBridge {
+        private final MainActivity activity;
+
+        VoiceBridge(MainActivity activity) {
+            this.activity = activity;
+        }
+
         @JavascriptInterface
         public void startVoiceInput() {
-            runOnUiThread(() -> {
-                if (!UrlPolicy.isTrustedHost(UrlPolicy.hostOf(web.getUrl()), serverHost())) {
-                    jsVoiceError("not-allowed");
-                    return;
-                }
-                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    pendingVoiceStart = true;
-                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
-                    return;
-                }
-                startRecognition();
-            });
+            activity.runOnUiThread(activity::startVoiceInputFromJs);
         }
 
         @JavascriptInterface
         public void stopVoiceInput() {
-            runOnUiThread(() -> {
-                if (recognizer != null) {
-                    try { recognizer.stopListening(); } catch (Exception ignored) {}
-                }
-            });
+            activity.runOnUiThread(activity::stopVoiceInputFromJs);
+        }
+    }
+
+    private void startVoiceInputFromJs() {
+        if (!UrlPolicy.isTrustedHost(UrlPolicy.hostOf(web.getUrl()), serverHost())) {
+            jsVoiceError("not-allowed");
+            return;
+        }
+        jsVoiceStart();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingVoiceStart = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+            return;
+        }
+        startRecognition();
+    }
+
+    private void stopVoiceInputFromJs() {
+        if (recognizer != null) {
+            try { recognizer.stopListening(); } catch (Exception ignored) {}
         }
     }
 
@@ -503,6 +515,11 @@ public class MainActivity extends Activity {
             try { recognizer.destroy(); } catch (Exception ignored) {}
             recognizer = null;
         }
+    }
+
+    private void jsVoiceStart() {
+        if (web == null) return;
+        web.evaluateJavascript("window.onNativeVoiceStart && window.onNativeVoiceStart()", null);
     }
 
     private void jsVoiceResult(String text, boolean isFinal) {

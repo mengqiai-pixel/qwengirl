@@ -166,13 +166,14 @@ function makePipeline(overrides = {}, opts = {}) {
   ok('前端语音失败时回退浏览器朗读，再不行只显示文字', /if \(!speakLocal\(text\)\) ttsUnavailableToast\(\);/.test(appSrc));
   ok('前端语音输入有权限/网络/无麦克风等错误提示', /MIC_ERRORS/.test(appSrc) && /not-allowed/.test(appSrc) && /audio-capture/.test(appSrc) && /'network'/.test(appSrc) && /onnomatch/.test(appSrc));
   ok('语音输入按钮始终可见（不支持时给提示而不是隐藏）', /id="btnMic" title="语音输入">🎤/.test(htmlSrc) && !/id="btnMic"[^>]*hidden/.test(htmlSrc) && /\$\('btnMic'\)\.hidden = false;/.test(appSrc));
-  ok('WebView 语音输入走原生桥（SpeechRecognizer）', /ZhixiaNative/.test(appSrc) && /onNativeVoiceResult/.test(appSrc) && /onNativeVoiceError/.test(appSrc) && /startVoiceInput/.test(appSrc) && /'unavailable'/.test(appSrc));
+  ok('WebView 语音输入走原生桥（SpeechRecognizer）', /ZhixiaNative/.test(appSrc) && /onNativeVoiceResult/.test(appSrc) && /onNativeVoiceError/.test(appSrc) && /onNativeVoiceStart/.test(appSrc) && /startVoiceInput/.test(appSrc) && /'unavailable'/.test(appSrc));
+  ok('原生桥优先于浏览器识别，且无响应时有超时提示', /if \(NATIVE_VOICE\) \{/.test(appSrc) && /语音输入没有响应，请直接用文字输入/.test(appSrc) && /onNativeVoiceStart = \(\) =>/.test(appSrc));
   ok('前端断网提示条与恢复逻辑', /id="offlineBar"/.test(htmlSrc) && /function setOffline\(/.test(appSrc) && /addEventListener\('offline'/.test(appSrc) && /addEventListener\('online'/.test(appSrc) && /网络已断开，恢复后再发送/.test(appSrc));
   const androidDir = path.join(ROOT, '..', 'android');
   const mainPath = path.join(androidDir, 'java', 'com', 'qwengirl', 'zhixia', 'MainActivity.java');
   if (fs.existsSync(mainPath)) {
     const mainSrc = fs.readFileSync(mainPath, 'utf8');
-    ok('安卓原生语音桥：JS 接口 + SpeechRecognizer + 权限', /addJavascriptInterface\(new VoiceBridge\(\), "ZhixiaNative"\)/.test(mainSrc) && /SpeechRecognizer\.createSpeechRecognizer/.test(mainSrc) && /RECORD_AUDIO/.test(mainSrc) && /onNativeVoiceResult/.test(mainSrc) && /onNativeVoiceError/.test(mainSrc));
+    ok('安卓原生语音桥：JS 接口 + SpeechRecognizer + 权限', /addJavascriptInterface\(new VoiceBridge\(this\), "ZhixiaNative"\)/.test(mainSrc) && /public static final class VoiceBridge/.test(mainSrc) && /SpeechRecognizer\.createSpeechRecognizer/.test(mainSrc) && /RECORD_AUDIO/.test(mainSrc) && /onNativeVoiceResult/.test(mainSrc) && /onNativeVoiceError/.test(mainSrc) && /onNativeVoiceStart/.test(mainSrc));
     ok('安卓离线提示与恢复：离线覆盖层 + 网络回调 + 重试', /buildOfflineView\(\)/.test(mainSrc) && /registerDefaultNetworkCallback/.test(mainSrc) && /showOffline\("网络已断开，恢复后会自动重连"\)/.test(mainSrc) && /retryLoad\(\)/.test(mainSrc));
     ok('安卓清单声明语音识别服务查询', /android\.speech\.RecognitionService/.test(fs.readFileSync(path.join(androidDir, 'AndroidManifest.xml'), 'utf8')));
   }

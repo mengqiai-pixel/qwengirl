@@ -1153,10 +1153,10 @@ $('btnTts').onclick = () => {
   renderAll();
 };
 
-/* ---------- 语音输入（浏览器识别；WebView 里走原生 SpeechRecognizer 桥） ---------- */
+/* ---------- 语音输入（APK 里优先走原生 SpeechRecognizer 桥；浏览器走 Web Speech API） ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const NATIVE_VOICE = !!(window.ZhixiaNative && typeof window.ZhixiaNative.startVoiceInput === 'function');
-let recog = null, listening = false, nativeVoiceBase = '';
+let recog = null, listening = false, nativeActive = false, nativeVoiceBase = '', nativeVoiceTimer = null;
 const MIC_ERRORS = {
   'not-allowed': '没有麦克风权限：请在浏览器/系统设置里允许麦克风，或直接用文字输入',
   'service-not-allowed': '浏览器不允许语音识别：请直接用文字输入',
@@ -1171,38 +1171,56 @@ const MIC_ERRORS = {
   'timeout': '语音识别超时，请再试一次或直接打字',
   'unknown': '语音识别失败，请直接打字',
 };
-function resetMic() { listening = false; $('btnMic').classList.remove('on'); $('btnMic').textContent = '🎤'; }
+function clearNativeVoiceTimer() { if (nativeVoiceTimer) { clearTimeout(nativeVoiceTimer); nativeVoiceTimer = null; } }
+function resetMic() { listening = false; nativeActive = false; clearNativeVoiceTimer(); $('btnMic').classList.remove('on'); $('btnMic').textContent = '🎤'; }
+window.onNativeVoiceStart = () => {
+  if (!nativeActive) return;
+  clearNativeVoiceTimer();
+  nativeVoiceTimer = setTimeout(() => {
+    if (listening && nativeActive) { resetMic(); showToast(MIC_ERRORS['timeout']); }
+  }, 15000);
+};
 window.onNativeVoiceResult = (text, isFinal) => {
-  if (!listening) return;
+  if (!listening || !nativeActive) return;
+  clearNativeVoiceTimer();
   $('input').value = (nativeVoiceBase ? nativeVoiceBase + ' ' : '') + (text || '');
   if (isFinal) resetMic();
 };
 window.onNativeVoiceError = code => {
+  if (!nativeActive) return;
   resetMic();
   showToast(MIC_ERRORS[code] || '语音识别失败，请直接打字');
 };
-window.onNativeVoiceEnd = () => resetMic();
+window.onNativeVoiceEnd = () => { if (nativeActive) resetMic(); };
 $('btnMic').hidden = false;
 $('btnMic').onclick = () => {
   if (listening) {
-    if (recog) recog.stop();
-    else if (NATIVE_VOICE) { try { window.ZhixiaNative.stopVoiceInput(); } catch {} resetMic(); }
+    if (nativeActive) { try { window.ZhixiaNative.stopVoiceInput(); } catch {} resetMic(); }
+    else if (recog) { try { recog.stop(); } catch {} }
     return;
   }
-  if (!SR && !NATIVE_VOICE) { showToast('当前浏览器不支持语音输入，请直接用文字输入'); return; }
-  if (!SR && NATIVE_VOICE) {
+  if (NATIVE_VOICE) {
+    nativeActive = true;
     nativeVoiceBase = $('input').value;
     listening = true; $('btnMic').classList.add('on'); $('btnMic').textContent = '⏹';
+    clearNativeVoiceTimer();
+    nativeVoiceTimer = setTimeout(() => {
+      if (listening && nativeActive) { resetMic(); showToast('语音输入没有响应，请直接用文字输入'); }
+    }, 1500);
     try { window.ZhixiaNative.startVoiceInput(); } catch { resetMic(); showToast('语音输入启动失败，请直接用文字输入'); }
     return;
   }
+  if (!SR) { showToast('当前浏览器不支持语音输入，请直接用文字输入'); return; }
   try {
     recog = new SR();
     recog.lang = 'zh-CN';
     recog.interimResults = true;
     recog.continuous = false;
     const base = $('input').value;
-    recog.onstart = () => { listening = true; $('btnMic').classList.add('on'); $('btnMic').textContent = '⏹'; };
+    let started = false;
+    listening = true; $('btnMic').classList.add('on'); $('btnMic').textContent = '⏹';
+    setTimeout(() => { if (listening && !started) { try { recog.stop(); } catch {} resetMic(); showToast('语音输入没有响应，请直接用文字输入'); } }, 2500);
+    recog.onstart = () => { started = true; };
     recog.onresult = ev => {
       let txt = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
