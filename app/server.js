@@ -12,6 +12,7 @@ const { stripImageNote } = require('./core/outputkit');
 const storekit = require('./core/storekit');
 const mediakit = require('./core/mediakit');
 const authkit = require('./core/authkit');
+const voicekit = require('./core/voicekit');
 
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
@@ -1542,7 +1543,8 @@ const VOICE_CATALOG = [
 ];
 
 function edgeTTS(text, opts = {}) {
-  const voice = opts.voice || config.tts.voice || 'zh-CN-XiaoxiaoNeural';
+  const pick = v => (/^[a-z]{2,3}-[A-Z]{2}-/.test(String(v || '')) ? v : '');
+  const voice = pick(opts.voice) || pick(config.tts.voice) || 'zh-CN-XiaoxiaoNeural';
   const rate = opts.rate || config.tts.rate || '+8%';
   const pitch = opts.pitch || config.tts.pitch || '+0Hz';
   return new Promise((resolve, reject) => {
@@ -1603,7 +1605,7 @@ async function baiduTTS(text, rate) {
   const pct = parseInt(String(rate || '0').replace('%', '')) || 0;
   const spd = clamp(Math.round(5 + pct / 10), 1, 9);
   const url = 'https://fanyi.baidu.com/gettts?lan=zh&text=' + encodeURIComponent(text) + '&spd=' + spd + '&source=web';
-  const r = await fetch(url, { headers: { 'User-Agent': TTS_UA } });
+  const r = await fetch(url, { headers: { 'User-Agent': TTS_UA }, signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error('百度语音 ' + r.status);
   const buf = Buffer.from(await r.arrayBuffer());
   if (buf.length < 500) throw new Error('百度语音无音频');
@@ -1611,18 +1613,33 @@ async function baiduTTS(text, rate) {
 }
 async function googleTTS(text) {
   const url = 'https://translate.google.com/translate_tts?ie=UTF-8&q=' + encodeURIComponent(text) + '&tl=zh-CN&client=tw-ob';
-  const r = await fetch(url, { headers: { 'User-Agent': TTS_UA } });
+  const r = await fetch(url, { headers: { 'User-Agent': TTS_UA }, signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error('谷歌语音 ' + r.status);
   const buf = Buffer.from(await r.arrayBuffer());
   if (buf.length < 500) throw new Error('谷歌语音无音频');
   return buf;
 }
+/* 语音链路：主链路 → 备用链路 → 只发文字（超时/重试/熔断/缓存/日志都在 core/voicekit.js） */
+const voicePipeline = voicekit.createVoicePipeline({
+  providers: {
+    edge: { fn: (text, o) => edgeTTS(text, o), timeoutMs: 20000, retries: 1, mime: 'audio/mpeg' },
+    baidu: { fn: (text, o) => baiduTTS(text, o.rate), timeoutMs: 10000, retries: 1, mime: 'audio/mpeg' },
+    google: { fn: (text) => googleTTS(text), timeoutMs: 10000, retries: 1, mime: 'audio/mpeg' },
+    'gpt-sovits': { fn: (text, o) => gptSovitsTTS(text, o.voice, o), timeoutMs: 30000, retries: 0, mime: 'audio/wav', available: () => fs.existsSync(ENGINE_PY) },
+  },
+  cacheDir: path.join(DATA, 'tts-cache'),
+  cacheIndex: path.join(DATA, 'tts-cache.json'),
+  logFile: path.join(DATA, 'tts-log.json'),
+  maxCache: 200,
+  maxCacheBytes: 50 * 1024 * 1024,
+  breaker: { threshold: 3, cooldownMs: 60 * 1000 },
+  onLog: (e) => console.warn('[语音] ' + e.provider + ' ' + (e.ok ? (e.cached ? '缓存命中' : 'ok') : '失败') + ' ' + e.ms + 'ms' + (e.error ? '：' + e.error : '') + ' chars=' + e.chars),
+});
 async function synthesize(text, opts = {}) {
   const voiceId = opts.voice || config.tts.voice || 'zh-CN-XiaoxiaoNeural';
-  if (voiceId.startsWith('custom:')) return { audio: await gptSovitsTTS(text, voiceId, opts), mime: 'audio/wav' };
-  if (voiceId.startsWith('baidu:')) return { audio: await baiduTTS(text, opts.rate || config.tts.rate), mime: 'audio/mpeg' };
-  if (voiceId.startsWith('google:')) return { audio: await googleTTS(text), mime: 'audio/mpeg' };
-  return { audio: await edgeTTS(text, opts), mime: 'audio/mpeg' };
+  const rate = opts.rate || config.tts.rate || '+8%';
+  const pitch = opts.pitch || config.tts.pitch || '+0Hz';
+  return voicePipeline.synthesize(String(text), { voice: voiceId, rate, pitch });
 }
 
 /* ---------------- 自定义声音（上传音频 → GPT-SoVITS 零样本克隆） ---------------- */
@@ -2977,17 +2994,21 @@ const server = http.createServer(async (req, res) => {
     catch { res.writeHead(404); return res.end(); }
   }
   if (p === '/api/tts/voices' && req.method === 'GET') {
-    return json(res, 200, { voices: voiceCatalogAll(), current: config.tts, engine: { alive: await engineAlive(), starting: !!engineStarting, installed: fs.existsSync(ENGINE_PY), error: engineLastError } });
+    return json(res, 200, { voices: voiceCatalogAll(), current: config.tts, chain: voicePipeline.chainFor(config.tts.voice), engine: { alive: await engineAlive(), starting: !!engineStarting, installed: fs.existsSync(ENGINE_PY), error: engineLastError } });
+  }
+  if (p === '/api/tts/status' && req.method === 'GET') {
+    return json(res, 200, { providers: voicePipeline.breakers(), cache: voicePipeline.cacheStats(), log: voicePipeline.log(), chain: voicePipeline.chainFor(config.tts.voice), clonedLocalOnly: true });
   }
   if (p === '/api/tts/preview' && req.method === 'POST') {
     const d = await body(req);
     const text = String(d.text || '你来了。靠窗那个位置我留着，光最好。').slice(0, 200);
     try {
       const out = await synthesize(text, { voice: d.voice, rate: d.rate, pitch: d.pitch });
-      res.writeHead(200, { 'Content-Type': out.mime, 'Cache-Control': 'no-cache' });
+      res.writeHead(200, { 'Content-Type': out.mime, 'Cache-Control': 'no-cache', 'X-TTS-Provider': out.provider, 'X-TTS-Cached': out.cached ? '1' : '0' });
       return res.end(out.audio);
     } catch (e) {
-      return json(res, 502, { error: e.message });
+      res.setHeader('X-TTS-Fallback', 'text');
+      return json(res, 502, { error: '语音暂时不可用，已只显示文字', textOnly: true });
     }
   }
   /* ---- 试听台：生成记录 + 参数预设 ---- */
@@ -3006,7 +3027,7 @@ const server = http.createServer(async (req, res) => {
       const clips = loadTtsClips(); clips.unshift(clip); saveTtsClips(clips);
       return json(res, 200, { clip, clips: clips.slice(0, 40) });
     } catch (e) {
-      return json(res, 502, { error: e.message });
+      return json(res, 502, { error: '语音暂时不可用，已只显示文字', textOnly: true });
     }
   }
   if (p.startsWith('/api/tts/clip/') && req.method === 'GET') {
@@ -3045,10 +3066,11 @@ const server = http.createServer(async (req, res) => {
     if (!text) return json(res, 400, { error: 'empty' });
     try {
       const out = await synthesize(String(text).slice(0, 2000));
-      res.writeHead(200, { 'Content-Type': out.mime, 'Cache-Control': 'no-cache' });
+      res.writeHead(200, { 'Content-Type': out.mime, 'Cache-Control': 'no-cache', 'X-TTS-Provider': out.provider, 'X-TTS-Cached': out.cached ? '1' : '0' });
       return res.end(out.audio);
     } catch (e) {
-      return json(res, 502, { error: e.message });
+      res.setHeader('X-TTS-Fallback', 'text');
+      return json(res, 502, { error: '语音暂时不可用，已只显示文字', textOnly: true });
     }
   }
   /* ---- 自定义声音（上传音频克隆） ---- */

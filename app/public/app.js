@@ -1076,15 +1076,34 @@ function stopSpeaking() {
   try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch {}
   photoWraps().forEach(w => w.classList.remove('speaking'));
 }
+let toastTimer = null;
+function showToast(text) {
+  let el = document.getElementById('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; document.body.appendChild(el); }
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 3600);
+}
+let lastTtsToastAt = 0;
+function ttsUnavailableToast() {
+  const t = Date.now();
+  if (t - lastTtsToastAt < 60000) return;
+  lastTtsToastAt = t;
+  showToast('语音暂时不可用，已只显示文字');
+}
 function speakLocal(text) {
-  if (!('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  const v = speechSynthesis.getVoices().find(v => /zh[-_]/i.test(v.lang) && /female|女|Xiaoxiao|Xiaoyi/i.test(v.name)) || speechSynthesis.getVoices().find(v => /zh[-_]/i.test(v.lang));
-  if (v) u.voice = v;
-  u.lang = 'zh-CN';
-  u.rate = 1.0;
-  speechSynthesis.speak(u);
+  if (!('speechSynthesis' in window)) return false;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = speechSynthesis.getVoices().find(v => /zh[-_]/i.test(v.lang) && /female|女|Xiaoxiao|Xiaoyi/i.test(v.name)) || speechSynthesis.getVoices().find(v => /zh[-_]/i.test(v.lang));
+    if (v) u.voice = v;
+    u.lang = 'zh-CN';
+    u.rate = 1.0;
+    speechSynthesis.speak(u);
+    return true;
+  } catch { return false; }
 }
 async function speak(text) {
   stopSpeaking();
@@ -1100,12 +1119,12 @@ async function speak(text) {
     const a = new Audio(url);
     currentAudio = a;
     setSpeaking(true);
-    a.play().catch(() => { if (seq !== speakSeq) { URL.revokeObjectURL(url); return; } setSpeaking(false); URL.revokeObjectURL(url); speakLocal(text); });
+    a.play().catch(() => { if (seq !== speakSeq) { URL.revokeObjectURL(url); return; } setSpeaking(false); URL.revokeObjectURL(url); if (!speakLocal(text)) ttsUnavailableToast(); });
     a.onended = () => { setSpeaking(false); if (currentAudio === a) currentAudio = null; URL.revokeObjectURL(url); };
   } catch {
     if (seq !== speakSeq) return;
     setSpeaking(false);
-    speakLocal(text);
+    if (!speakLocal(text)) ttsUnavailableToast();
   }
 }
 if ('speechSynthesis' in window) speechSynthesis.getVoices();
@@ -1119,10 +1138,20 @@ $('btnTts').onclick = () => {
 /* ---------- 语音输入（浏览器识别，Chrome/Edge 可用） ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recog = null, listening = false;
-if (SR) {
-  $('btnMic').hidden = false;
-  $('btnMic').onclick = () => {
-    if (listening) { recog && recog.stop(); return; }
+const MIC_ERRORS = {
+  'not-allowed': '没有麦克风权限：请在浏览器/系统设置里允许麦克风，或直接用文字输入',
+  'service-not-allowed': '浏览器不允许语音识别：请直接用文字输入',
+  'audio-capture': '没有检测到麦克风：请检查设备，或直接用文字输入',
+  'no-speech': '没听清，再说一次，或直接打字',
+  'network': '语音识别需要联网，网络不可用，请直接打字',
+  'language-not-supported': '当前浏览器不支持中文语音识别，请直接打字',
+};
+function resetMic() { listening = false; $('btnMic').classList.remove('on'); $('btnMic').textContent = '🎤'; }
+$('btnMic').hidden = false;
+$('btnMic').onclick = () => {
+  if (listening) { recog && recog.stop(); return; }
+  if (!SR) { showToast('当前浏览器不支持语音输入，请直接用文字输入'); return; }
+  try {
     recog = new SR();
     recog.lang = 'zh-CN';
     recog.interimResults = true;
@@ -1134,11 +1163,20 @@ if (SR) {
       for (let i = ev.resultIndex; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
       $('input').value = (base ? base + ' ' : '') + txt;
     };
-    recog.onend = () => { listening = false; $('btnMic').classList.remove('on'); $('btnMic').textContent = '🎤'; };
-    recog.onerror = () => { listening = false; $('btnMic').classList.remove('on'); $('btnMic').textContent = '🎤'; };
+    recog.onend = () => resetMic();
+    recog.onnomatch = () => { resetMic(); showToast(MIC_ERRORS['no-speech']); };
+    recog.onerror = ev => {
+      resetMic();
+      const code = (ev && ev.error) || '';
+      if (code === 'aborted') return;
+      showToast(MIC_ERRORS[code] || '语音识别失败，请直接打字');
+    };
     recog.start();
-  };
-}
+  } catch {
+    resetMic();
+    showToast('语音输入启动失败，请直接用文字输入');
+  }
+};
 
 /* ---------- 记忆（权重 / 置顶 / 淡化） ---------- */
 function stars(n) { return '★'.repeat(n) + '☆'.repeat(5 - n); }

@@ -6,7 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "test": "node core/selftest.js && node core/regression.js && node core/reliability.js && node core/authtest.js"
+    "test": "node core/selftest.js && node core/regression.js && node core/reliability.js && node core/authtest.js && node core/voicetest.js"
   },
   "dependencies": {
     "ws": "^8.23.4"
