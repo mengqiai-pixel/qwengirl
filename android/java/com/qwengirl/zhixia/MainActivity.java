@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     retryCount = 0;
-                    showServerDialog("连不上夏夏服务。\n\n请确认：\n1. 服务器上的程序在运行（<app-dir>/start.sh）\n2. 手机网络正常\n3. 下面的地址是服务器地址");
+                    showServerDialog("连不上夏夏服务。\n\n请确认：\n1. 服务器上的程序在运行\n2. 手机网络正常\n3. 下面的地址是服务器地址");
                 }
             }
 
