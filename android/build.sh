@@ -25,10 +25,10 @@ echo "[1/7] aapt2 compile"
 "$BT/aapt2.exe" compile --dir res -o build/res.zip
 
 echo "[2/7] aapt2 link"
-"$BT/aapt2.exe" link -o build/app-unsigned.apk -I "$PLAT_W" --manifest AndroidManifest.xml build/res.zip --java build/gen --min-sdk-version 24 --target-sdk-version 34 --version-code 6 --version-name 1.5
+"$BT/aapt2.exe" link -o build/app-unsigned.apk -I "$PLAT_W" --manifest AndroidManifest.xml build/res.zip --java build/gen --min-sdk-version 24 --target-sdk-version 34 --version-code 8 --version-name 1.7
 
 echo "[3/7] javac"
-"$JAVAC" -source 8 -target 8 -encoding UTF-8 -classpath "$PLAT_W" -d build/classes build/gen/com/qwengirl/zhixia/R.java java/com/qwengirl/zhixia/MainActivity.java 2>&1 | grep -v "warning:" || true
+"$JAVAC" -source 8 -target 8 -encoding UTF-8 -classpath "$PLAT_W" -d build/classes build/gen/com/qwengirl/zhixia/R.java java/com/qwengirl/zhixia/UrlPolicy.java java/com/qwengirl/zhixia/MainActivity.java 2>&1 | grep -v "warning:" || true
 
 echo "[4/7] d8"
 "$JAVA" -cp "$D8JAR_W" com.android.tools.r8.D8 --lib "$PLAT_W" --min-api 24 --output build/dex build/classes/com/qwengirl/zhixia/*.class
