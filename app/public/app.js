@@ -280,6 +280,12 @@ async function wearOutfit(id) {
   const j = await r.json();
   if (j.look) { S.look = j.look; renderLook(); renderWardrobe(); }
 }
+if ($('btnRandomOutfit')) $('btnRandomOutfit').onclick = async () => {
+  const r = await fetch('/api/wardrobe/random', { method: 'POST' });
+  const j = await r.json();
+  if (!r.ok) { alert(j.error || '换装失败'); return; }
+  if (j.look) { S.look = j.look; renderLook(); renderWardrobe(); }
+};
 initWardrobeDrag();
 
 /* ---------- 相册（她会从相册和图片造型里挑图发给你） ---------- */
@@ -1637,6 +1643,7 @@ $('btnSettings').onclick = async () => {
   $('cfgModel').value = st.model || 'qwen-plus';
   $('cfgContext').value = st.contextCount || 16;
   $('cfgIntimacy').checked = !!st.intimacyMode;
+  $('cfgAutoOutfit').checked = (st.autoOutfit || {}).enabled !== false;
   const ca = st.chatAffection || {};
   $('cfgChatAff').checked = ca.enabled !== false;
   $('cfgChatAffStep').value = ca.step || 1;
@@ -1714,6 +1721,7 @@ $('cfgSave').onclick = async () => {
     tts: { voice: $('cfgVoice').value, rate: fmtSigned(+$('cfgRate').value, '%'), pitch: fmtSigned(+($('cfgPitch').value || 0), 'Hz') },
     contextCount: Math.max(2, Math.min(100, parseInt($('cfgContext').value) || 16)),
     intimacyMode: $('cfgIntimacy').checked,
+    autoOutfit: { enabled: $('cfgAutoOutfit').checked },
     chatAffection: { enabled: $('cfgChatAff').checked, step: Math.max(1, Math.min(5, parseInt($('cfgChatAffStep').value) || 1)), dailyCap: Math.max(0, Math.min(100, parseInt($('cfgChatAffCap').value) || 0)) },
   };
   const key = $('cfgKey').value.trim();

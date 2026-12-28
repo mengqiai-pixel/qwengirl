@@ -1,0 +1,237 @@
+'use strict';
+/* 回归测试：把「进度记录.md」里修过的每个 bug 变成自动防复发检查。
+ * 用法：node core/regression.js
+ * 纯函数直接单测；UI / 服务端行为用源码与样式断言（不联网、不碰真实数据）。
+ */
+
+const fs = require('fs');
+const path = require('path');
+const ROOT = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const serverSrc = read('server.js');
+const appSrc = read('public/app.js');
+const cssSrc = read('public/style.css');
+const htmlSrc = read('public/index.html');
+const embedSrc = read('core/embed.js');
+
+let pass = 0;
+let fail = 0;
+const failed = [];
+function ok(name, cond, extra = '') {
+  if (cond) { pass++; console.log('  ✓ ' + name + (extra ? '  ' + extra : '')); }
+  else { fail++; failed.push(name); console.log('  ✗ ' + name + (extra ? '  ' + extra : '')); }
+}
+function has(name, re, src = serverSrc) { ok(name, re.test(src)); }
+function block(src, startRe, endRe) {
+  const i = src.search(startRe);
+  if (i < 0) return '';
+  const rest = src.slice(i);
+  const j = rest.search(endRe);
+  return j < 0 ? rest : rest.slice(0, j);
+}
+
+(async () => {
+  console.log('回归测试（历史 bug 防复发）');
+
+  console.log('\n[1] 日记：兜底按角色区分 / 旧模板迁移 / 写日记竞态');
+  has('兜底日记按角色分流（林知夏保留咖啡店模板）', /const isZhixia = character\.name === '林知夏';[\s\S]{0,800}const pools = isZhixia \? \[/);
+  has('非林知夏的兜底日记不含咖啡店/废杯', /: \[\s*`今天和TA聊了\$\{n\}句。\$\{lastUser \? `TA说「\$\{lastUser\}」，我一直在想这句话。`/);
+  has('migrateDiary 只重写非林知夏的旧模板日记', /function migrateDiary\(\) \{\s*if \(character\.name === '林知夏'\) return;/);
+  has('启动时调用 migrateDiary', /\nmigrateDiary\(\);\n/);
+  has('切换角色时调用 migrateDiary', /migrateDiary\(\);\s*\n\s*autoPickOutfit\(\);\s*\n\s*enhAttach\(\);/);
+  has('写日记前记住角色 id', /async function writeDiary\(dateStr\) \{[\s\S]{0,120}const charId = activeId;/);
+  has('写日记期间切角色会写回原角色文件', /if \(activeId !== charId\) \{[\s\S]{0,200}charFiles\(charId\)/);
+
+  console.log('\n[2] 朗读开关：stopSpeaking + speakSeq 守卫');
+  has('stopSpeaking 会暂停并清空 currentAudio', /function stopSpeaking\(\) \{\s*speakSeq\+\+;\s*if \(currentAudio\) \{ try \{ currentAudio\.pause\(\); \} catch \{\} currentAudio = null; \}/, appSrc);
+  has('stopSpeaking 会取消浏览器语音并去掉说话动画', /speechSynthesis\.cancel\(\);[\s\S]{0,120}classList\.remove\('speaking'\)/, appSrc);
+  has('speak 拿到音频后检查序号，已关掉就丢弃', /if \(seq !== speakSeq\) return; \/\/ 等音频期间已经被关掉\/打断/, appSrc);
+  has('speak 开头先停掉上一段', /async function speak\(text\) \{\s*stopSpeaking\(\);\s*const seq = speakSeq;/, appSrc);
+  has('关闭自动朗读时调用 stopSpeaking', /if \(!ttsAuto\) stopSpeaking\(\);/, appSrc);
+  has('手动点「▶ 读」走 speak（会先停上一段）', /sp\.onclick = \(\) => speak\(m\.text\)/, appSrc);
+
+  console.log('\n[3] PC 端形象照看不到头 + 思考圆点太大');
+  has('.photo-wrap 加 flex:none 不被衣橱压缩', /\.photo-wrap\{[^}]*flex:none/, cssSrc);
+  has('.photo-wrap .photo-media 重心在上方', /\.photo-wrap \.photo-media\{object-position:center 20%\}/, cssSrc);
+  has('.thinking-chip 缩小（padding 4px 7px）', /\.thinking-chip\{[^}]*padding:4px 7px/, cssSrc);
+  has('.thinking-chip 圆点 4px', /\.thinking-chip span\{width:4px;height:4px/, cssSrc);
+
+  console.log('\n[4] 角色设定隔离：小塞不混入夏夏的日程');
+  has('只有林知夏用咖啡店日程，其他角色用通用日程', /return ch && ch\.name === '林知夏' \? DEFAULT_SCHEDULE_ZHIXIA : GENERIC_SCHEDULE;/);
+  has('currentActivity 按当前角色取日程', /return hit\(scheduleOf\(character\)\) \|\| hit\(GENERIC_SCHEDULE\)/);
+  const morning = (serverSrc.match(/proactive\('morning',\s*'([^']*)'\)/) || [])[1] || '';
+  ok('早安主动消息提示不写死咖啡店/画画', morning.length > 0 && !/店|咖啡|画画|豆子/.test(morning), morning);
+  has('没配模型时非林知夏走通用兜底回复', /if \(character\.name !== '林知夏'\) \{\s*if \(proactiveReason\) return '在忙吗？突然有点想跟你说说话。';/);
+
+  console.log('\n[5] 衣橱：内置造型换图后可移除');
+  has('替换造型图片后 builtin 置 false', /item\.builtin = false;/);
+  const delRoute = block(serverSrc, /if \(p === '\/api\/wardrobe\/del'/, /if \(p\.startsWith\('\/data-image\/'\)\)/);
+  ok('删除造型只在「至少保留一套」时拒绝，不再拦 builtin', delRoute.includes('look.wardrobe.length <= 1') && !delRoute.includes('builtin'), delRoute.includes('至少保留一套造型') ? '' : '缺少提示');
+  const wardrobeRender = block(appSrc, /function renderWardrobe\(\)/, /function wearOutfit/);
+  ok('前端每套造型都渲染 ✕ 移除按钮', wardrobeRender.includes('class="odel"') && !/o\.builtin\s*\?/.test(wardrobeRender));
+
+  console.log('\n[6] 远程 502：超时 / 错误返回 / reqId 幂等 / 前端重试');
+  has('callLLM 有 60s 超时', /signal: AbortSignal\.timeout\(60000\)/);
+  has('/api/chat 失败返回 502 和具体错误', /return json\(res, 502, \{ error: '模型接口调用失败：' \+ \(\(e && e\.message\) \|\| '未知错误'\) \}\)/);
+  has('/api/chat 支持 reqId 幂等缓存', /const key = reqId \? String\(reqId\)\.slice\(0, 64\) : '';[\s\S]{0,120}chatReqCache\.has\(key\)/);
+  has('幂等缓存 2 分钟后清理', /chatReqCache\.set\(key, task\); setTimeout\(\(\) => chatReqCache\.delete\(key\), 120000\)/);
+  has('前端发送带 reqId', /const reqId = 'r' \+ Date\.now\(\)/, appSrc);
+  has('前端遇到隧道 502/网络错误重试 3 次', /for \(let attempt = 0; attempt < 3; attempt\+\+\)/, appSrc);
+  has('服务端自己返回的 502 不重试', /if \(!serverErr && attempt < 2\)/, appSrc);
+
+  console.log('\n[7] 相册：按钮 type="button" 不误关弹窗');
+  for (const cls of ['g-edit', 'g-fav', 'g-cover', 'g-del', 'g-restore', 'g-purge']) {
+    has('相册按钮 ' + cls + ' 带 type="button"', new RegExp('type="button" class="' + cls + '"'), appSrc);
+  }
+  has('角色列表按钮带 type="button"', /type="button" class="ci-cam"[\s\S]{0,400}type="button" class="ci-del"/, appSrc);
+  has('表情包删除按钮带 type="button"', /type="button" class="sdel"/, appSrc);
+  has('日记「读给我听」按钮带 type="button"', /type="button" data-a="read"/, appSrc);
+
+  console.log('\n[8] 全局 [hidden] 规则');
+  has('[hidden]{display:none!important} 存在', /\[hidden\]\{display:none!important\}/, cssSrc);
+
+  console.log('\n[9] 相册封面比例与弹窗布局');
+  has('封面容器固定 220px 高', /\.gallery-cover\{[^}]*height:220px/, cssSrc);
+  has('封面图 object-fit:contain 不裁切', /\.gallery-cover img\{[^}]*object-fit:contain/, cssSrc);
+  has('相册弹窗宽 520px', /#dlgGallery\{width:min\(520px,94vw\)\}/, cssSrc);
+  has('相册每行 4 张', /\.gallery-grid\{[^}]*grid-template-columns:repeat\(4,1fr\)/, cssSrc);
+
+  console.log('\n[10] 图片标注清理（单测）');
+  const out = require('./outputkit');
+  ok('清理「（发了一张照片：…）」', out.stripImageNote('看，今天穿这条。\n（发了一张照片：相册照片）') === '看，今天穿这条。');
+  ok('清理「（系统记录：她发了一张照片「…」）」', out.stripImageNote('嗯。\n（系统记录：她发了一张照片「相册照片」）') === '嗯。');
+  ok('清理「（发一张照片：…）」与「（图片：…）」', out.stripImageNote('（发一张照片：造型「雨天」）好。') === '好。' && out.stripImageNote('（图片：x.jpg）在吗') === '在吗');
+  ok('不动正常括号动作', out.stripImageNote('（把杯子放下）好。') === '（把杯子放下）好。');
+  has('server.js 复用 core/outputkit 的 stripImageNote', /const \{ stripImageNote \} = require\('\.\/core\/outputkit'\);/);
+  ok('server.js 不再自带一份 stripImageNote', !/function stripImageNote\(/.test(serverSrc));
+  has('历史里的图片标注用「系统记录」措辞', /（系统记录：她发了一张照片「/);
+
+  console.log('\n[11] 默认深色 + 浅色背景遮罩');
+  has('默认主题为 dark', /applyTheme\(localStorage\.getItem\('zx\.theme'\) \|\| 'dark'\)/, appSrc);
+  has('浅色聊天背景遮罩 .52', /\.chat\.has-bg\{background-image:linear-gradient\(rgba\(255,253,248,\.52\),rgba\(255,253,248,\.52\)\),var\(--chat-bg\)/, cssSrc);
+  has('深色聊天背景遮罩 .72', /\[data-theme="dark"\] \.chat\.has-bg\{background-image:linear-gradient\(rgba\(28,24,20,\.72\),rgba\(28,24,20,\.72\)\),var\(--chat-bg\)/, cssSrc);
+
+  console.log('\n[12] 聊天背景跟随当前场景');
+  has('applyChatBackground 存在', /function applyChatBackground\(\)/, appSrc);
+  has('renderAll 里调用 applyChatBackground', /renderScenes\(\);\s*applyChatBackground\(\);/, appSrc);
+  has('状态/场景 SSE 事件后刷新背景', /refreshState\(\)\.then\(\(\) => \{ renderNow\(\); applyChatBackground\(\); \}\)/, appSrc);
+  has('背景开关用 zx.chatbg', /localStorage\.getItem\('zx\.chatbg'\) !== '0'/, appSrc);
+  has('设置里有 #chkChatBg 开关', /id="chkChatBg"/, htmlSrc);
+
+  console.log('\n[13] 故事支线：独立记忆 + 提示词槽位');
+  has('支线聊天不写主线记忆（activeStoryId 提前 return）', /if \(activeStoryId\) return m;/);
+  const pk = require('./promptkit');
+  const bStory = pk.build({ persona: '你是夏夏。', story: '【故事支线：雨夜重逢】\n- 地点：老城区的咖啡店', budget: 9000 });
+  ok('故事支线设定注入提示词', bStory.system.includes('【故事支线：雨夜重逢】') && bStory.blocks.some(b => b.name === 'story'));
+
+  console.log('\n[14] 此刻的她：状态合并去重 + status 解析');
+  has('状态没变化时不重复记足迹', /if \(!changed && cur\.at\) return false;/);
+  has('连续相同的足迹只更新时间', /if \(last && last\.location === entry\.location && last\.activity === entry\.activity/);
+  const stMeta = out.parse('（把杯子放下）好。\n{"affection_delta":0,"mood":"平静","status":{"location":"咖啡店","activity":"擦杯子","expression":"微笑"}}');
+  ok('status 字段能解析', stMeta.meta && stMeta.meta.status && stMeta.meta.status.location === '咖啡店' && stMeta.meta.status.activity === '擦杯子');
+
+  console.log('\n[15] 完整备份：zip 往返（单测）');
+  const zipkit = require('./zipkit');
+  const files = [
+    { name: 'characters/zhixia/character.json', data: Buffer.from(JSON.stringify({ name: '林知夏' }), 'utf8') },
+    { name: 'characters/zhixia/mem/vectors.f32', data: Buffer.from([0, 1, 2, 3, 255, 128]) },
+    { name: '空文件.txt', data: Buffer.alloc(0) },
+  ];
+  const back = zipkit.extract(zipkit.create(files));
+  ok('zip 往返：中文路径与二进制内容一致', back.length === 3 && back[0].name === files[0].name && back[0].data.equals(files[0].data) && back[1].data.equals(files[1].data) && back[2].data.length === 0);
+  has('备份导出路由存在', /p === '\/api\/backup\/export'/);
+  has('备份导入路由存在', /p === '\/api\/backup\/import'/);
+
+  console.log('\n[16] 试听台 / 相处规则 / 角色资料扩展');
+  has('试听台接口存在', /p === '\/api\/tts\/clip' && req\.method === 'POST'/);
+  has('试听台预设接口存在', /p === '\/api\/tts\/presets'/);
+  has('相处规则模板按钮存在', /id="btnRulesTemplate"/, htmlSrc);
+  has('相处规则模板填入设置里的规则输入框', /btnRulesTemplate'\)\.onclick = \(\) => \{[\s\S]{0,160}\$\('cfgRules'\)/, appSrc);
+  has('设置保存时把规则写进 character.rules', /rules: \$\('cfgRules'\)\.value/, appSrc);
+  const enh = require('./index');
+  const blockTxt = enh.characterBlock({
+    name: '林知夏', nickname: '夏夏', role: '咖啡店店长', relationship: '恋人', callUser: '你',
+    birthday: '5月20日', height: '165cm', city: '杭州', likes: '手冲咖啡', dislikes: '被敷衍',
+  });
+  ok('角色资料扩展字段都进档案块', ['身份：咖啡店店长', '与对方的关系：恋人', '怎么称呼对方：你', '生日：5月20日', '身高：165cm', '所在城市：杭州', '喜好：手冲咖啡', '忌讳：被敷衍'].every(s => blockTxt.includes(s)));
+  const bRules = pk.build({ persona: '你是夏夏。', rules: '不要叫我宝贝', budget: 9000 });
+  ok('相处规则槽位注入', bRules.system.includes('【相处规则') && bRules.system.includes('不要叫我宝贝'));
+  const bScenes = pk.build({ persona: '你是夏夏。', scenes: ['咖啡店', '江边'], budget: 9000 });
+  ok('场景清单进输出契约', bScenes.system.includes('可用的地点（场景）：咖啡店、江边'));
+
+  console.log('\n[17] 设置弹窗手机适配 + 气泡内表情尺寸');
+  has('设置弹窗列可收缩（min-width:0）', /\.dlg-grid>\.col\{min-width:0\}/, cssSrc);
+  has('文件输入不撑宽弹窗', /\.dlg input\[type=file\]\{max-width:100%/, cssSrc);
+  has('气泡内表情 20px 对齐文字', /\.bubble:not\(\.has-sticker\) \.sticker-img\{display:inline-block;width:20px;height:20px/, cssSrc);
+
+  console.log('\n[18] 发图片：清单过滤 + 气泡样式');
+  const imgOk = out.parse('看，今天穿的是这条。\n{"affection_delta":1,"mood":"开心","sticker":null,"image":"o:gold"}', { stickerIds: ['hug'], imageIds: ['o:gold', 'g:1'] });
+  ok('图片字段：清单内通过', imgOk.meta.image === 'o:gold' && !imgOk.issues.some(x => x.includes('image')));
+  const imgBad = out.parse('给你看。\n{"affection_delta":0,"mood":"平静","image":"o:nope"}', { imageIds: ['o:gold'] });
+  ok('图片字段：清单外被拦下', imgBad.meta.image === undefined && imgBad.issues.some(x => x.includes('image 不在清单里')));
+  has('相册回收站里的照片不会被发出去', /if \(g && g\.file && !g\.trashedAt\) out\.push/);
+  has('视频造型不会当图片发出去', /if \(o\.kind === 'video' \|\| isVideoFile\(o\.file\)\) continue;/);
+  has('对方要照片时有兜底挑图', /function pickImageForReply\(meta, userText\)/);
+  has('气泡图片不溢出（max-width:100%）', /\.bubble \.msg-img\{[^}]*max-width:100%/, cssSrc);
+  has('带图气泡放宽宽度', /\.bubble\.has-img\{max-width:100%/, cssSrc);
+
+  console.log('\n[19] 角色卡导入：酒馆 HTML 清理');
+  const strip = block(serverSrc, /function stStripHtml\(text\)/, /\n\}/);
+  ok('stStripHtml 保留 <START> 分隔符', strip.includes('\\u0000START\\u0000'));
+  ok('stStripHtml 把 <br> 与块级标签转成换行', strip.includes('<\\s*br') && strip.includes('details|summary'));
+  ok('stStripHtml 解码常见实体与数字实体', strip.includes('&nbsp;') && strip.includes('&#(\\d+);'));
+
+  console.log('\n[20] 提速：embedding 查询缓存 + 角色列表缓存');
+  has('embed 默认超时缩短到 6s', /timeout = 6000/, embedSrc);
+  has('embed 带查询向量 LRU 缓存', /const cache = new Map\(\);[\s\S]{0,400}cacheSize/, embedSrc);
+  const origFetch = global.fetch;
+  let calls = 0;
+  global.fetch = async (url, opts) => {
+    calls++;
+    const body = JSON.parse(opts.body);
+    return { ok: true, json: async () => ({ data: body.input.map((t, i) => ({ embedding: [t.length, i + 1, 0.5] })) }) };
+  };
+  const { createEmbedder } = require('./embed');
+  const emb = createEmbedder({ endpoint: 'http://test/v1', key: 'k', model: 'm' });
+  const e1 = await emb.embed(['在吗']);
+  const e2 = await emb.embed(['在吗']);
+  ok('相同查询命中缓存，不再打接口', calls === 1 && e1[0][0] === e2[0][0] && e2[0][0] === 2, 'calls=' + calls);
+  const e3 = await emb.embed(['在吗', '晚安']);
+  ok('新查询只补打缺失的那条', calls === 2 && e3.length === 2 && e3[0][0] === 2 && e3[1][0] === 2, 'calls=' + calls);
+  let failCalls = 0;
+  global.fetch = async () => { failCalls++; throw new Error('boom'); };
+  const emb2 = createEmbedder({ endpoint: 'http://test/v1', key: 'k', model: 'm' });
+  const f1 = await emb2.embed(['a']);
+  const f2 = await emb2.embed(['b']);
+  ok('接口失败后降级为 BM25 且不再重试', f1.length === 0 && f2.length === 0 && emb2.disabled && failCalls === 1, 'calls=' + failCalls);
+  global.fetch = origFetch;
+  has('角色列表：当前角色用内存数据', /if \(id === activeId\) \{[\s\S]{0,300}active: true/);
+  has('角色列表：其他角色读一次后缓存', /let row = charRowCache\.get\(id\);[\s\S]{0,700}charRowCache\.set\(id, row\)/);
+  has('切换/新建/删除/导入角色时清空列表缓存', /function loadCharacterData\(id\) \{[\s\S]{0,120}invalidateCharRows\(\);/);
+  has('自定义表情包读一次后缓存', /let customStickersCache = null;[\s\S]{0,160}if \(!customStickersCache\)/);
+
+  console.log('\n[21] 每天自己随机换一套衣服');
+  has('autoPickOutfit 按角色当地日期一天只换一次', /function autoPickOutfit\(force = false\) \{[\s\S]{0,400}const today = charNowParts\(\)\.date;[\s\S]{0,80}if \(!force && state\.outfitDate === today\) return null;/);
+  has('随机挑一套且尽量不连着穿同一套', /let pool = list\.filter\(o => o\.id !== look\.currentOutfit\);[\s\S]{0,120}pool\[Math\.floor\(Math\.random\(\) \* pool\.length\)\]/);
+  has('换装后更新形象照并记进足迹', /look\.currentOutfit = pick\.id;\s*look\.photo = pick\.file;\s*save\.look\(\);\s*pushStatusHistory\(\);/);
+  has('换装后推送 look/status 事件', /broadcast\(\{ type: 'look', look \}\);\s*broadcast\(\{ type: 'status' \}\);/);
+  has('设置开关关闭时不自动换', /if \(!force && !\(config\.autoOutfit && config\.autoOutfit\.enabled !== false\)\) return null;/);
+  has('/api/state 会触发每日换装', /if \(p === '\/api\/state'\) \{\s*autoPickOutfit\(\);/);
+  has('/api/state 返回 autoOutfit 开关', /autoOutfit: config\.autoOutfit \|\| \{ enabled: true \},/);
+  has('定时 tick 会触发每日换装', /function scheduleTick\(\) \{\s*decayEmotion\(\);\s*autoPickOutfit\(\);/);
+  has('切换角色时会触发每日换装', /migrateDiary\(\);\s*autoPickOutfit\(\);\s*enhAttach\(\);/);
+  has('聊天前会触发每日换装', /async function doChat\(userText, extra = \{\}\) \{\s*autoPickOutfit\(\);/);
+  has('启动时触发每日换装', /server\.listen\(PORT, HOST, \(\) => \{\s*autoPickOutfit\(\);/);
+  has('手动随机换装接口存在', /p === '\/api\/wardrobe\/random' && req\.method === 'POST'/);
+  has('配置保存包含 autoOutfit', /autoOutfit: config\.autoOutfit \|\| \{ enabled: true \}, tts: config\.tts/);
+  has('/api/config 支持 autoOutfit', /if \(d\.autoOutfit\) config\.autoOutfit = \{ enabled: d\.autoOutfit\.enabled !== false \};/);
+  has('设置里有「每天自己随机换一套衣服」开关', /id="cfgAutoOutfit"/, htmlSrc);
+  has('衣橱有「随机换一套」按钮', /id="btnRandomOutfit"/, htmlSrc);
+  has('前端读取 autoOutfit 开关', /\$\('cfgAutoOutfit'\)\.checked = \(st\.autoOutfit \|\| \{\}\)\.enabled !== false;/, appSrc);
+  has('前端保存 autoOutfit 开关', /autoOutfit: \{ enabled: \$\('cfgAutoOutfit'\)\.checked \},/, appSrc);
+  has('前端随机换装按钮调用接口', /\$\('btnRandomOutfit'\)\.onclick = async \(\) => \{[\s\S]{0,120}\/api\/wardrobe\/random/, appSrc);
+
+  console.log('\n通过 ' + pass + ' / 失败 ' + fail);
+  if (fail) console.log('失败项：\n  - ' + failed.join('\n  - '));
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error('回归测试异常：', e); process.exit(1); });

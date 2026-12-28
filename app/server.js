@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const enh = require('./core');
 const { trimHistory } = require('./core/promptkit');
+const { stripImageNote } = require('./core/outputkit');
 
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
@@ -85,6 +86,7 @@ const DEFAULT_CONFIG = {
   contextCount: 16,
   intimacyMode: false,
   chatAffection: { enabled: true, step: 1, dailyCap: 20 },
+  autoOutfit: { enabled: true },
   tts: { voice: 'zh-CN-XiaoxiaoNeural', rate: '+8%', pitch: '+0Hz' },
   accessPassword: '',
 };
@@ -131,7 +133,7 @@ let state = Object.assign(
   {
     affection: 20, mood: '平静', lastProactive: {}, nudged: false, lastOpen: {},
     metAt: new Date().toISOString(), emotion: { valence: 0.2, arousal: 0.3, updatedAt: new Date().toISOString() },
-    followups: [], gifts: [], milestones: [], lastDiaryDate: '',
+    followups: [], gifts: [], milestones: [], lastDiaryDate: '', outfitDate: '',
   },
   loadJSON('state', {})
 );
@@ -180,7 +182,7 @@ if (!state.now || typeof state.now !== 'object') state.now = { location: '', act
 if (!Array.isArray(state.statusHistory)) state.statusHistory = [];
 migrateDiary();
 const save = {
-  config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, tts: config.tts, enhance: config.enhance || {}, accessPassword: config.accessPassword || '' }),
+  config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true }, tts: config.tts, enhance: config.enhance || {}, accessPassword: config.accessPassword || '' }),
   character: () => saveJSON('character', character),
   chat: () => (activeStory() ? saveJSON('stories', stories) : saveJSON('chat', chat)),
   memory: () => saveJSON('memory', memories),
@@ -275,6 +277,30 @@ function pushStatusHistory() {
     if (state.statusHistory.length > 80) state.statusHistory = state.statusHistory.slice(-80);
   }
 }
+/* 每天自己随机换一套衣服：按角色当地日期一天只换一次；衣橱里至少两套才换，尽量不连着穿同一套 */
+function autoPickOutfit(force = false) {
+  if (!force && !(config.autoOutfit && config.autoOutfit.enabled !== false)) return null;
+  const list = (look.wardrobe || []).filter(o => o && o.file);
+  if (!list.length) return null;
+  const today = charNowParts().date;
+  if (!force && state.outfitDate === today) return null;
+  let pool = list.filter(o => o.id !== look.currentOutfit);
+  if (!pool.length) pool = list;
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  state.outfitDate = today;
+  if (pick.id !== look.currentOutfit) {
+    look.currentOutfit = pick.id;
+    look.photo = pick.file;
+    save.look();
+    pushStatusHistory();
+    save.state();
+    broadcast({ type: 'look', look });
+    broadcast({ type: 'status' });
+  } else {
+    save.state();
+  }
+  return pick;
+}
 function applyStatus(patch) {
   const cur = state.now || (state.now = { location: '', activity: '', expression: '', note: '', at: '' });
   const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
@@ -340,12 +366,13 @@ function defaultState() {
   return {
     affection: 20, mood: '平静', lastProactive: {}, nudged: false, lastOpen: {},
     metAt: new Date().toISOString(), emotion: { valence: 0.2, arousal: 0.3, updatedAt: new Date().toISOString() },
-    followups: [], gifts: [], milestones: [], lastDiaryDate: '',
+    followups: [], gifts: [], milestones: [], lastDiaryDate: '', outfitDate: '',
   };
 }
 function loadCharacterData(id) {
   activeId = id;
   index.active = id; saveIndex();
+  invalidateCharRows();
   character = Object.assign({}, DEFAULT_CHARACTER, loadJSON('character', {}));
   memories = loadJSON('memory', []);
   look = Object.assign({}, DEFAULT_LOOK, loadJSON('look', {}));
@@ -374,6 +401,7 @@ function loadCharacterData(id) {
   if (as) { if (!Array.isArray(as.chat)) as.chat = []; chat = as.chat; }
   else { activeStoryId = ''; chat = loadJSON('chat', []); }
   migrateDiary();
+  autoPickOutfit();
   enhAttach();
 }
 /* 旧版兜底日记是林知夏的咖啡店模板，其他角色套用会一模一样，这里按各自聊天重写 */
@@ -436,22 +464,38 @@ function deleteCharacter(id) {
   if (activeId === id) loadCharacterData(index.list[0].id);
   return { ok: true };
 }
-function listCharacters() {
-  return index.list.map(c => {
-    const f = charFiles(c.id);
+/* 角色列表：当前角色直接用内存里的数据，其他角色读一次文件后缓存（切换/新建/删除/导入时清空） */
+const charRowCache = new Map();
+function invalidateCharRows() { charRowCache.clear(); }
+function charRow(id) {
+  if (id === activeId) {
+    const last = chat.length ? chat[chat.length - 1] : null;
+    const aff = Math.round(state.affection ?? 20);
+    return {
+      id, name: character.name || '未命名', nickname: character.nickname || '', avatar: look.avatar || '',
+      affection: aff, stage: affectionStage(aff), active: true,
+      lastText: last ? String(last.text || '').slice(0, 30) : '', lastAt: last ? last.at : '',
+    };
+  }
+  let row = charRowCache.get(id);
+  if (!row) {
+    const f = charFiles(id);
     const ch = readJSONFile(f.character, {});
     const lk = readJSONFile(f.look, {});
     const st = readJSONFile(f.state, {});
     const ct = readJSONFile(f.chat, []);
     const last = ct.length ? ct[ct.length - 1] : null;
     const aff = Math.round(st.affection ?? 20);
-    return {
-      id: c.id, name: ch.name || '未命名', nickname: ch.nickname || '', avatar: lk.avatar || '',
-      affection: aff, stage: affectionStage(aff), active: c.id === activeId,
-      lastText: last ? last.text.slice(0, 30) : '', lastAt: last ? last.at : '',
+    row = {
+      id, name: ch.name || '未命名', nickname: ch.nickname || '', avatar: lk.avatar || '',
+      affection: aff, stage: affectionStage(aff), active: false,
+      lastText: last ? String(last.text || '').slice(0, 30) : '', lastAt: last ? last.at : '',
     };
-  });
+    charRowCache.set(id, row);
+  }
+  return row;
 }
+function listCharacters() { return index.list.map(c => charRow(c.id)); }
 
 /* ---- 角色卡导入 / 导出（SillyTavern Character Card V2 / V3 兼容） ---- */
 function stFillMacros(text, name) {
@@ -572,9 +616,13 @@ function importStCard(card, avatarData) {
 
 /* ---------------- 表情包 ---------------- */
 const BUILTIN_STICKERS = readJSONFile(path.join(PUB, 'stickers', 'stickers.json'), []);
+let customStickersCache = null;
 function customStickers() {
-  const list = readJSONFile(STICKER_FILE, []);
-  return Array.isArray(list) ? list : [];
+  if (!customStickersCache) {
+    const list = readJSONFile(STICKER_FILE, []);
+    customStickersCache = Array.isArray(list) ? list : [];
+  }
+  return customStickersCache;
 }
 function allStickers() {
   return [...BUILTIN_STICKERS, ...customStickers()];
@@ -606,7 +654,6 @@ function availableImages() {
   if (look.photo && !isVideoFile(look.photo)) out.push({ id: 'p:photo', label: '现在的样子', desc: '', file: look.photo, source: 'photo' });
   return out;
 }
-function imageById(id) { return availableImages().find(i => i.id === id) || null; }
 /* 她要不要发图：模型在 JSON 里给了 image 就按它发；对方明确要照片时兜底挑一张（尽量不和上一条重复） */
 function pickImageForReply(meta, userText) {
   const all = availableImages();
@@ -1153,16 +1200,6 @@ async function systemPrompt({ proactiveReason, query } = {}) {
   }
 }
 
-/* 模型有时会模仿历史里的「（发了一张照片：…）」标注，把它写进台词里；发图本身由 image 字段控制，这里把这种标注从台词里清掉 */
-function stripImageNote(text) {
-  return String(text || '')
-    .replace(/[（(]\s*系统记录[：:][^）)]*[）)]/g, '')
-    .replace(/[（(]\s*(?:她)?发(?:了)?一?张?照片[：:][^）)]*[）)]/g, '')
-    .replace(/[（(]\s*(?:发送|发了)?图片[：:][^）)]*[）)]/g, '')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
 function historyForLLM(n) {
   const count = clamp(parseInt(n) || parseInt(config.contextCount) || 16, 2, 100);
   const rows = chat
@@ -1410,6 +1447,7 @@ async function regenLast() {
 }
 
 async function doChat(userText, extra = {}) {
+  autoPickOutfit();
   pushMsg('user', userText, extra);
   state.nudged = false;
   // 她之前跟进过的事，用户回复了就算了结
@@ -1713,6 +1751,7 @@ async function proactive(kind, reason) {
 }
 function scheduleTick() {
   decayEmotion();
+  autoPickOutfit();
   if (activeStoryId) return;
   if (!config.proactive.enabled) return;
   // 读空气：她连发 2 条以上没被回复，就不再主动打扰
@@ -1910,6 +1949,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (p === '/api/state') {
+    autoPickOutfit();
     return json(res, 200, {
       character, look, affection: Math.round(state.affection), stage: affectionStage(state.affection), mood: state.mood,
       memories: decorateMemories(), proactive: config.proactive, hasKey: !!config.api.key, llmReady: llmConfigured(),
@@ -1918,6 +1958,7 @@ const server = http.createServer(async (req, res) => {
       contextCount: clamp(parseInt(config.contextCount) || 16, 2, 100),
       intimacyMode: !!config.intimacyMode,
       chatAffection: config.chatAffection || DEFAULT_CONFIG.chatAffection,
+      autoOutfit: config.autoOutfit || { enabled: true },
       schedule: scheduleOf(character),
       scheduleTemplate: GENERIC_SCHEDULE,
       activity: currentActivity(now().getHours(), now().getMinutes()),
@@ -2006,7 +2047,7 @@ const server = http.createServer(async (req, res) => {
     const file = 'sticker-' + id + '.png';
     fs.writeFileSync(path.join(DATA, file), Buffer.from(String(d.image).split(',')[1], 'base64'));
     const item = { id, name: (d.name || '表情').trim().slice(0, 12), file: '/data-image/' + file, custom: true, tags: (d.tags || '').split(/[,，\s]+/).filter(Boolean).slice(0, 5) };
-    const list = customStickers(); list.push(item); writeJSONFile(STICKER_FILE, list);
+    const list = customStickers().slice(); list.push(item); writeJSONFile(STICKER_FILE, list); customStickersCache = list;
     broadcast({ type: 'stickers' });
     return json(res, 200, { item, stickers: allStickers() });
   }
@@ -2015,7 +2056,7 @@ const server = http.createServer(async (req, res) => {
     const list = customStickers();
     const item = list.find(s => s.id === id);
     if (!item) return json(res, 400, { error: '只能删除自己上传的表情包' });
-    writeJSONFile(STICKER_FILE, list.filter(s => s.id !== id));
+    customStickersCache = list.filter(s => s.id !== id); writeJSONFile(STICKER_FILE, customStickersCache);
     try { fs.unlinkSync(path.join(DATA, dataFileName(item.file))); } catch {}
     broadcast({ type: 'stickers' });
     return json(res, 200, { stickers: allStickers() });
@@ -2442,7 +2483,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/api/backup/log' && req.method === 'GET') return json(res, 200, { log: backupLog() });
   if (p === '/api/export' && req.method === 'GET') {
-    const data = { version: 2, exportedAt: now().toISOString(), chat, memories, state, look, character, diary, stories, scenes, config: { proactive: config.proactive, tts: config.tts, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection } };
+    const data = { version: 2, exportedAt: now().toISOString(), chat, memories, state, look, character, diary, stories, scenes, config: { proactive: config.proactive, tts: config.tts, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true } } };
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="zhixia-archive.json"' });
     return res.end(JSON.stringify(data, null, 2));
   }
@@ -2462,6 +2503,7 @@ const server = http.createServer(async (req, res) => {
       if (d.config.tts) config.tts = Object.assign(config.tts, d.config.tts);
       if (d.config.contextCount !== undefined) config.contextCount = clamp(parseInt(d.config.contextCount) || 16, 2, 100);
       if (d.config.intimacyMode !== undefined) config.intimacyMode = !!d.config.intimacyMode;
+      if (d.config.autoOutfit) config.autoOutfit = { enabled: d.config.autoOutfit.enabled !== false };
       if (d.config.chatAffection) config.chatAffection = Object.assign({ enabled: true, step: 1, dailyCap: 20 }, config.chatAffection || {}, d.config.chatAffection);
     }
     save.chat(); save.memory(); save.state(); save.look(); save.character(); save.diary(); save.config(); save.stories(); save.scenes();
@@ -2634,6 +2676,7 @@ const server = http.createServer(async (req, res) => {
     if (d.tts) config.tts = Object.assign(config.tts, d.tts);
     if (d.contextCount !== undefined) config.contextCount = clamp(parseInt(d.contextCount) || 16, 2, 100);
     if (d.intimacyMode !== undefined) config.intimacyMode = !!d.intimacyMode;
+    if (d.autoOutfit) config.autoOutfit = { enabled: d.autoOutfit.enabled !== false };
     if (d.chatAffection) {
       const ca = Object.assign({ enabled: true, step: 1, dailyCap: 20 }, config.chatAffection || {}, d.chatAffection);
       config.chatAffection = { enabled: ca.enabled !== false, step: clamp(parseInt(ca.step) || 1, 1, 5), dailyCap: clamp(parseInt(ca.dailyCap) || 0, 0, 100) };
@@ -2704,6 +2747,11 @@ const server = http.createServer(async (req, res) => {
     pushStatusHistory(); save.state(); broadcast({ type: 'status' });
     broadcast({ type: 'look', look });
     return json(res, 200, { look });
+  }
+  if (p === '/api/wardrobe/random' && req.method === 'POST') {
+    const item = autoPickOutfit(true);
+    if (!item) return json(res, 400, { error: '衣橱里还没有造型' });
+    return json(res, 200, { item, look });
   }
   if (p === '/api/wardrobe/replace' && req.method === 'POST') {
     const d = await body(req);
@@ -3030,6 +3078,7 @@ const server = http.createServer(async (req, res) => {
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = parseInt(process.env.PORT, 10) || 3456;
 server.listen(PORT, HOST, () => {
+  autoPickOutfit();
   console.log('林知夏已上线 → http://127.0.0.1:' + PORT);
   try {
     const os = require('os');

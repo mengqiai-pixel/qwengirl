@@ -15,7 +15,7 @@ function cosine(a, b) {
   return dot / Math.sqrt(na * nb);
 }
 
-function createEmbedder({ endpoint, key, model, dim, timeout = 20000, batch = 16 } = {}) {
+function createEmbedder({ endpoint, key, model, dim, timeout = 6000, batch = 16, cacheSize = 128 } = {}) {
   if (!endpoint || !model) return null;
   const url = endpoint.replace(/\/+$/, '') + '/embeddings';
 
@@ -40,17 +40,40 @@ function createEmbedder({ endpoint, key, model, dim, timeout = 20000, batch = 16
     return arr;
   }
 
+  // 查询向量 LRU 缓存：同一句话（「在吗」「晚安」这类高频短句）不再重复打接口
+  const cache = new Map();
+  function cacheGet(k) {
+    if (!cache.has(k)) return null;
+    const v = cache.get(k);
+    cache.delete(k); cache.set(k, v);
+    return v;
+  }
+  function cacheSet(k, v) {
+    if (cache.has(k)) cache.delete(k);
+    cache.set(k, v);
+    if (cache.size > cacheSize) cache.delete(cache.keys().next().value);
+  }
+
   let broken = false;
   return {
     model,
     get disabled() { return broken; },
     async embed(texts) {
       if (broken) return [];
-      const out = [];
+      const keys = texts.map(t => String(t || ' ').slice(0, 2000));
+      const out = new Array(keys.length);
+      const missIdx = [], missKeys = [];
+      keys.forEach((k, i) => {
+        const hit = cacheGet(k);
+        if (hit) out[i] = hit;
+        else { missIdx.push(i); missKeys.push(k); }
+      });
+      if (!missKeys.length) return out;
       try {
-        for (let i = 0; i < texts.length; i += batch) {
-          const part = texts.slice(i, i + batch).map(t => String(t || ' ').slice(0, 2000));
-          out.push(...await request(part));
+        for (let i = 0; i < missKeys.length; i += batch) {
+          const part = missKeys.slice(i, i + batch);
+          const arr = await request(part);
+          arr.forEach((v, j) => { out[missIdx[i + j]] = v; cacheSet(part[j], v); });
         }
         return out;
       } catch (e) {

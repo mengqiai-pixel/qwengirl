@@ -5,7 +5,8 @@
   "main": "server.js",
   "type": "commonjs",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node core/selftest.js && node core/regression.js"
   },
   "dependencies": {
     "ws": "^8.23.4"

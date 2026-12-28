@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <title>AI 女友</title>
 <link rel="icon" href="/images/avatar.jpg">
-<link rel="stylesheet" href="/style.css?v=20261238">
+<link rel="stylesheet" href="/style.css?v=20261239">
 </head>
 <body>
 <header>
@@ -47,7 +47,10 @@
     <div class="mob-aff" id="mobAff"></div>
     <div class="wardrobe-head">
       <h2>衣橱 <span class="sub" id="wardrobeCount"></span></h2>
-      <button id="btnAddOutfit" class="primary small">＋ 新衣服</button>
+      <div style="display:flex;gap:6px">
+        <button id="btnRandomOutfit" class="small" title="让她今天随机换一套">🎲 随机换一套</button>
+        <button id="btnAddOutfit" class="primary small">＋ 新衣服</button>
+      </div>
     </div>
     <div class="wardrobe" id="wardrobe"></div>
     <div class="row" style="margin-top:10px">
@@ -147,6 +150,9 @@
           <label class="inline">每天上限 <input id="cfgChatAffCap" type="number" min="0" max="100">（0 = 不限）</label>
         </div>
         <p class="hint">开启后每聊一轮至少加一点好感；模型判定为冒犯（负分）时不加。达到每日上限后当天不再自动增加，送礼物和模型加分不受影响。</p>
+        <h3>衣橱</h3>
+        <label class="chk"><input id="cfgAutoOutfit" type="checkbox"> 每天自己随机换一套衣服</label>
+        <p class="hint">开启后，每天（按她的当地时间）第一次打开或聊天时，她会从衣橱里随机挑一套换上，并记进「此刻的她」足迹；衣橱里至少两套才会换，尽量不连着穿同一套。也可以点衣橱右上角「🎲 随机换一套」手动让她换。</p>
         <h3>主动消息</h3>
         <label class="chk"><input id="cfgProactive" type="checkbox"> 开启（早安 / 晚安 / 跟进 / 长时间没聊主动找你）</label>
         <div class="row">
@@ -583,7 +589,7 @@
   </form>
 </dialog>
 
-<script src="/app.js?v=20261238"></script>
+<script src="/app.js?v=20261239"></script>
 <script>
 (function () {
   function check() {

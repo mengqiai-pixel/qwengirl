@@ -168,4 +168,15 @@ function repairMessages(originalMessages, raw, issues = []) {
   ];
 }
 
-module.exports = { parse, needsRepair, repairMessages, lastJsonObject };
+/* 模型有时会模仿历史里的「（发了一张照片：…）」标注，把它写进台词里；发图本身由 image 字段控制，这里把这种标注从台词里清掉 */
+function stripImageNote(text) {
+  return String(text || '')
+    .replace(/[（(]\s*系统记录[：:][^）)]*[）)]/g, '')
+    .replace(/[（(]\s*(?:她)?发(?:了)?一?张?照片[：:][^）)]*[）)]/g, '')
+    .replace(/[（(]\s*(?:发送|发了)?图片[：:][^）)]*[）)]/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+module.exports = { parse, needsRepair, repairMessages, lastJsonObject, stripImageNote };
