@@ -672,3 +672,5 @@ dialog.drop-hover{outline:2px dashed var(--accent);outline-offset:-6px;backgroun
 .scene-card.cur{border-color:var(--khaki);background:var(--accent-soft)}
 .scene-cur{font-size:11px;padding:1px 8px;border-radius:99px;background:var(--accent);color:#fff;white-space:nowrap}
 .scene-ops .scene-go{background:linear-gradient(135deg,var(--khaki),var(--accent));color:#fff;border-color:transparent}
+
+.offline-bar{position:sticky;top:0;z-index:9998;padding:8px 12px;text-align:center;font-size:13px;line-height:1.4;background:#C0392B;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.15)}

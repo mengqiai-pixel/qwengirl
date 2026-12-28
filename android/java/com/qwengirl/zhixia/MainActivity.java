@@ -8,11 +8,20 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -21,11 +30,17 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.util.ArrayList;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "zhixia";
@@ -36,11 +51,17 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 1002;
 
     private WebView web;
+    private LinearLayout offlineView;
+    private TextView offlineHint;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
     private boolean dialogShowing = false;
     private int retryCount = 0;
     private boolean mainFrameHttpError = false;
+    private boolean loadFailed = false;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private SpeechRecognizer recognizer;
+    private boolean pendingVoiceStart = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,8 +84,9 @@ public class MainActivity extends Activity {
         s.setGeolocationEnabled(false);
         s.setSaveFormData(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.7");
+        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.8");
         web.setBackgroundColor(Color.parseColor("#FAF5EC"));
+        web.addJavascriptInterface(new VoiceBridge(), "ZhixiaNative");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -84,10 +106,21 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                hideOffline();
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
+                    loadFailed = true;
+                    if (!isNetworkAvailable()) {
+                        showOffline("网络已断开，恢复后会自动重连");
+                        return;
+                    }
                     if (retryCount < 2) {
                         retryCount++;
+                        showOffline("连接失败，正在重试…");
                         web.postDelayed(() -> web.reload(), 1500);
                         return;
                     }
@@ -109,6 +142,8 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                loadFailed = false;
+                hideOffline();
                 if (!mainFrameHttpError) retryCount = 0;
                 mainFrameHttpError = false;
             }
@@ -168,13 +203,113 @@ public class MainActivity extends Activity {
                 return false;
             }
         });
-        setContentView(web);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        offlineView = buildOfflineView();
+        root.addView(offlineView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        registerNetworkCallback();
         String saved = getServerUrl();
         if (saved.isEmpty()) {
             showServerDialog("首次使用：请填写你的服务器地址（https:// 开头）。\n\n本地调试可勾选「允许本地 HTTP 调试」，再填 http://127.0.0.1:3456 或 http://10.0.2.2:3456（配合 adb reverse）。", true);
+        } else if (!isNetworkAvailable()) {
+            loadFailed = true;
+            showOffline("网络已断开，恢复后会自动重连");
         } else {
             web.loadUrl(saved);
         }
+    }
+
+    private LinearLayout buildOfflineView() {
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (28 * density);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(Color.parseColor("#FAF5EC"));
+        box.setPadding(pad, pad, pad, pad);
+        box.setClickable(true);
+        box.setVisibility(View.GONE);
+        TextView title = new TextView(this);
+        title.setText("网络已断开");
+        title.setTextSize(19);
+        title.setTextColor(Color.parseColor("#2F2A26"));
+        title.setGravity(Gravity.CENTER);
+        box.addView(title);
+        offlineHint = new TextView(this);
+        offlineHint.setText("恢复网络后会自动重连");
+        offlineHint.setTextSize(14);
+        offlineHint.setTextColor(Color.parseColor("#8A7F75"));
+        offlineHint.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.topMargin = (int) (10 * density);
+        box.addView(offlineHint, hintLp);
+        Button retry = new Button(this);
+        retry.setText("重试");
+        retry.setAllCaps(false);
+        retry.setOnClickListener(v -> retryLoad());
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.topMargin = (int) (18 * density);
+        box.addView(retry, btnLp);
+        return box;
+    }
+
+    private void showOffline(String hint) {
+        if (offlineView == null) return;
+        offlineHint.setText(hint);
+        offlineView.setVisibility(View.VISIBLE);
+    }
+
+    private void hideOffline() {
+        if (offlineView != null) offlineView.setVisibility(View.GONE);
+    }
+
+    private boolean isNetworkAvailable() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return true;
+        Network n = cm.getActiveNetwork();
+        if (n == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private void registerNetworkCallback() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                runOnUiThread(() -> {
+                    if ((loadFailed || (offlineView != null && offlineView.getVisibility() == View.VISIBLE)) && !getServerUrl().isEmpty()) {
+                        retryCount = 0;
+                        offlineHint.setText("网络已恢复，正在重连…");
+                        web.loadUrl(getServerUrl());
+                    }
+                });
+            }
+
+            @Override
+            public void onLost(Network network) {
+                runOnUiThread(() -> {
+                    if (loadFailed) showOffline("网络已断开，恢复后会自动重连");
+                });
+            }
+        };
+        try { cm.registerDefaultNetworkCallback(networkCallback); } catch (Exception ignored) {}
+    }
+
+    private void retryLoad() {
+        if (getServerUrl().isEmpty()) {
+            showServerDialog("首次使用：请填写你的服务器地址（https:// 开头）。", true);
+            return;
+        }
+        if (!isNetworkAvailable()) {
+            showOffline("还没有网络，请打开网络后再试");
+            return;
+        }
+        retryCount = 0;
+        offlineHint.setText("正在重连…");
+        web.loadUrl(getServerUrl());
     }
 
     private String getServerUrl() {
@@ -252,10 +387,132 @@ public class MainActivity extends Activity {
             dialogShowing = false;
             dialog.dismiss();
             retryCount = 0;
+            loadFailed = false;
             web.loadUrl(url);
         }));
         dialog.setOnDismissListener(d -> dialogShowing = false);
         dialog.show();
+    }
+
+    /* 网页里的语音输入：WebView 不支持 Web Speech API，这里用系统 SpeechRecognizer 兜底 */
+    private final class VoiceBridge {
+        @JavascriptInterface
+        public void startVoiceInput() {
+            runOnUiThread(() -> {
+                if (!UrlPolicy.isTrustedHost(UrlPolicy.hostOf(web.getUrl()), serverHost())) {
+                    jsVoiceError("not-allowed");
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    pendingVoiceStart = true;
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+                    return;
+                }
+                startRecognition();
+            });
+        }
+
+        @JavascriptInterface
+        public void stopVoiceInput() {
+            runOnUiThread(() -> {
+                if (recognizer != null) {
+                    try { recognizer.stopListening(); } catch (Exception ignored) {}
+                }
+            });
+        }
+    }
+
+    private void startRecognition() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            jsVoiceError("unavailable");
+            return;
+        }
+        destroyRecognizer();
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        recognizer.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) {}
+            @Override public void onBeginningOfSpeech() {}
+            @Override public void onRmsChanged(float rmsdB) {}
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() {}
+            @Override public void onEvent(int eventType, Bundle params) {}
+
+            @Override
+            public void onError(int error) {
+                jsVoiceError(voiceErrorCode(error));
+                destroyRecognizer();
+            }
+
+            @Override
+            public void onResults(Bundle results) {
+                ArrayList<String> list = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                String text = (list != null && !list.isEmpty() && list.get(0) != null) ? list.get(0).trim() : "";
+                if (text.isEmpty()) jsVoiceError("no-speech");
+                else jsVoiceResult(text, true);
+                destroyRecognizer();
+            }
+
+            @Override
+            public void onPartialResults(Bundle partialResults) {
+                ArrayList<String> list = partialResults == null ? null : partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (list != null && !list.isEmpty() && list.get(0) != null && !list.get(0).trim().isEmpty()) {
+                    jsVoiceResult(list.get(0).trim(), false);
+                }
+            }
+        });
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        try {
+            recognizer.startListening(i);
+        } catch (Exception e) {
+            destroyRecognizer();
+            jsVoiceError("client");
+        }
+    }
+
+    private String voiceErrorCode(int error) {
+        switch (error) {
+            case SpeechRecognizer.ERROR_NO_MATCH:
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                return "no-speech";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                return "not-allowed";
+            case SpeechRecognizer.ERROR_NETWORK:
+            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+            case SpeechRecognizer.ERROR_SERVER:
+                return "network";
+            case SpeechRecognizer.ERROR_AUDIO:
+                return "audio-capture";
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+                return "busy";
+            case SpeechRecognizer.ERROR_CLIENT:
+                return "client";
+            case SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED:
+            case SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE:
+                return "language-not-supported";
+            default:
+                return "unknown";
+        }
+    }
+
+    private void destroyRecognizer() {
+        if (recognizer != null) {
+            try { recognizer.destroy(); } catch (Exception ignored) {}
+            recognizer = null;
+        }
+    }
+
+    private void jsVoiceResult(String text, boolean isFinal) {
+        if (web == null) return;
+        web.evaluateJavascript("window.onNativeVoiceResult && window.onNativeVoiceResult(" + JSONObject.quote(text) + "," + (isFinal ? "true" : "false") + ")", null);
+    }
+
+    private void jsVoiceError(String code) {
+        if (web == null) return;
+        web.evaluateJavascript("window.onNativeVoiceError && window.onNativeVoiceError(" + JSONObject.quote(code) + ")", null);
     }
 
     @Override
@@ -273,17 +530,47 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        if (requestCode == REQ_AUDIO && pendingPermission != null) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                pendingPermission.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-            } else {
-                pendingPermission.deny();
-                Toast.makeText(this, "需要麦克风权限才能语音输入", Toast.LENGTH_SHORT).show();
+        if (requestCode == REQ_AUDIO) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (pendingPermission != null) {
+                if (granted) pendingPermission.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                else {
+                    pendingPermission.deny();
+                    Toast.makeText(this, "需要麦克风权限才能语音输入", Toast.LENGTH_SHORT).show();
+                }
+                pendingPermission = null;
+                return;
             }
-            pendingPermission = null;
-            return;
+            if (pendingVoiceStart) {
+                pendingVoiceStart = false;
+                if (granted) startRecognition();
+                else {
+                    jsVoiceError("not-allowed");
+                    Toast.makeText(this, "需要麦克风权限才能语音输入", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (loadFailed && !getServerUrl().isEmpty() && isNetworkAvailable()) {
+            retryCount = 0;
+            offlineHint.setText("正在重连…");
+            web.loadUrl(getServerUrl());
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (recognizer != null) {
+            try { recognizer.cancel(); } catch (Exception ignored) {}
+            destroyRecognizer();
+        }
+        super.onPause();
     }
 
     @Override
@@ -297,6 +584,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (networkCallback != null) {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm != null) { try { cm.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) {} }
+            networkCallback = null;
+        }
+        destroyRecognizer();
         if (web != null) {
             web.loadUrl("about:blank");
             web.destroy();

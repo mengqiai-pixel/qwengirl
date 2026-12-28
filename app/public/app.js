@@ -977,6 +977,7 @@ $('form').onsubmit = async e => {
     if (pendingSticker) { const s = pendingSticker; pendingSticker = null; renderPendingSticker(); await sendStickerOnly(s); }
     return;
   }
+  if (navigator.onLine === false) { showToast('网络已断开，恢复后再发送'); return; }
   const sid = pendingSticker ? pendingSticker.id : null;
   input.value = '';
   pendingSticker = null;
@@ -1028,6 +1029,8 @@ $('input').onkeydown = e => {
 /* ---------- SSE 实时推送 ---------- */
 function connectSSE() {
   const es = new EventSource('/api/events');
+  es.onopen = () => setOffline(false);
+  es.onerror = () => { if (navigator.onLine === false) setOffline(true, '网络已断开，恢复后会自动重连…'); };
   es.onmessage = ev => {
     const d = JSON.parse(ev.data);
     if (d.type === 'message') {
@@ -1085,6 +1088,21 @@ function showToast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), 3600);
 }
+/* ---------- 断网提示与恢复 ---------- */
+function setOffline(on, text) {
+  const bar = $('offlineBar');
+  if (!bar) return;
+  if (on) { bar.textContent = text || '网络已断开，恢复后会自动重连…'; bar.hidden = false; }
+  else bar.hidden = true;
+}
+window.addEventListener('offline', () => setOffline(true, '网络已断开，恢复后会自动重连…'));
+window.addEventListener('online', () => {
+  setOffline(false);
+  showToast('网络已恢复');
+  refreshState().catch(() => {});
+  refreshChat().catch(() => {});
+});
+if (navigator.onLine === false) setOffline(true, '网络已断开，恢复后会自动重连…');
 let lastTtsToastAt = 0;
 function ttsUnavailableToast() {
   const t = Date.now();
@@ -1135,9 +1153,10 @@ $('btnTts').onclick = () => {
   renderAll();
 };
 
-/* ---------- 语音输入（浏览器识别，Chrome/Edge 可用） ---------- */
+/* ---------- 语音输入（浏览器识别；WebView 里走原生 SpeechRecognizer 桥） ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let recog = null, listening = false;
+const NATIVE_VOICE = !!(window.ZhixiaNative && typeof window.ZhixiaNative.startVoiceInput === 'function');
+let recog = null, listening = false, nativeVoiceBase = '';
 const MIC_ERRORS = {
   'not-allowed': '没有麦克风权限：请在浏览器/系统设置里允许麦克风，或直接用文字输入',
   'service-not-allowed': '浏览器不允许语音识别：请直接用文字输入',
@@ -1145,12 +1164,38 @@ const MIC_ERRORS = {
   'no-speech': '没听清，再说一次，或直接打字',
   'network': '语音识别需要联网，网络不可用，请直接打字',
   'language-not-supported': '当前浏览器不支持中文语音识别，请直接打字',
+  'unavailable': '这台手机没有可用的语音识别服务，请直接用文字输入',
+  'busy': '语音识别正忙，请稍后再试',
+  'client': '语音识别启动失败，请直接用文字输入',
+  'server': '语音识别服务出错，请直接用文字输入',
+  'timeout': '语音识别超时，请再试一次或直接打字',
+  'unknown': '语音识别失败，请直接打字',
 };
 function resetMic() { listening = false; $('btnMic').classList.remove('on'); $('btnMic').textContent = '🎤'; }
+window.onNativeVoiceResult = (text, isFinal) => {
+  if (!listening) return;
+  $('input').value = (nativeVoiceBase ? nativeVoiceBase + ' ' : '') + (text || '');
+  if (isFinal) resetMic();
+};
+window.onNativeVoiceError = code => {
+  resetMic();
+  showToast(MIC_ERRORS[code] || '语音识别失败，请直接打字');
+};
+window.onNativeVoiceEnd = () => resetMic();
 $('btnMic').hidden = false;
 $('btnMic').onclick = () => {
-  if (listening) { recog && recog.stop(); return; }
-  if (!SR) { showToast('当前浏览器不支持语音输入，请直接用文字输入'); return; }
+  if (listening) {
+    if (recog) recog.stop();
+    else if (NATIVE_VOICE) { try { window.ZhixiaNative.stopVoiceInput(); } catch {} resetMic(); }
+    return;
+  }
+  if (!SR && !NATIVE_VOICE) { showToast('当前浏览器不支持语音输入，请直接用文字输入'); return; }
+  if (!SR && NATIVE_VOICE) {
+    nativeVoiceBase = $('input').value;
+    listening = true; $('btnMic').classList.add('on'); $('btnMic').textContent = '⏹';
+    try { window.ZhixiaNative.startVoiceInput(); } catch { resetMic(); showToast('语音输入启动失败，请直接用文字输入'); }
+    return;
+  }
   try {
     recog = new SR();
     recog.lang = 'zh-CN';
