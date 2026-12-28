@@ -1,0 +1,8 @@
+#!/bin/sh
+# 提交前扫描敏感信息（服务器地址、隧道地址、本机路径、密钥、密码）
+if command -v node >/dev/null 2>&1; then
+  node tools/check-secrets.js || {
+    echo "提交被拦截：发现疑似敏感信息，请先处理（见上）。"
+    exit 1
+  }
+fi

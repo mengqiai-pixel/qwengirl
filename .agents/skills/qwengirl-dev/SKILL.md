@@ -57,7 +57,7 @@ description: 开发、调试、部署「林知夏 · 夏夏」AI 女友小程序
 - 仓库：`https://github.com/mengqiai-pixel/qwengirl`（公开，MIT）。
 - 仓库内容：`app/` 代码 + `android/` 源码 + `docs/` + `.agents/skills/` + README/LICENSE/.gitignore；不含 `data/`、keystore、APK。
 - 流程：把改动同步到仓库副本 → `git add -A && git commit -m "..." && git push`。
-- 提交前检查：不要包含服务器地址、隧道地址、访问密码、本机路径、密钥。
+- 提交前检查：`node tools/check-secrets.js`（工作区）或 `node tools/check-secrets.js --history`（含 git 历史）；本地已装 pre-commit 钩子（`sh tools/install-hooks.sh` 可重装），发现服务器地址、隧道地址、本机路径、密钥、密码字面量会拦截提交。`.gitignore` 已排除 `app/data/`、`*.keystore`、`*.apk`、`.env`、`*.bak`、`*.tmp-*`、`进度记录.md` 等。
 
 ## 验证清单
 

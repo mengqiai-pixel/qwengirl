@@ -1,17 +1,63 @@
-# 运行时数据（聊天记录、记忆、配置、声音、上传的图片视频）
+# ===== 运行时数据（聊天记录、记忆、配置、访问密码、声音、上传的图片视频、自动备份）=====
 app/data/
-# 依赖与日志
+app/data/backups/
+app/data/media-*
+app/data/tts-clips/
+app/data/voices/
+
+# ===== 依赖、构建产物与日志 =====
 app/node_modules/
+app/dist/
 app/_server.log
 app/_server.err
 app/server.js.bak*
-app/dist/
-# 安卓构建产物与签名
+*.log
+*.tmp
+*.tmp-*
+
+# ===== 安卓构建产物与签名（绝不入库）=====
 android/build/
 android/*.apk
 android/*.apk.idsig
 android/*.keystore
-# 其他
-*.log
+android/*.jks
+android/*.p12
+android/*.pem
+android/*.key
+
+# ===== 密钥 / 凭证 / 环境变量 =====
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+id_ecdsa
+id_dsa
+*.ppk
+secrets.json
+credentials.json
+service-account*.json
+config.local.json
+*.local.json
+
+# ===== 运维笔记 / 个人路径（不要提交到公开仓库）=====
+notes/
+private/
+*.private.md
+进度记录.md
+sshproxy.js
+rotate-tunnel.sh
+
+# ===== 系统与编辑器 =====
 .DS_Store
 Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~
