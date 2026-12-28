@@ -1681,6 +1681,7 @@ $('btnSettings').onclick = async () => {
   $('schedNow').textContent = st.activity ? '当前时段她正在：' + st.activity : '';
   $('cfgAccessPw').value = '';
   $('cfgAccessPw').placeholder = st.hasPassword ? '已设置（留空保持不变）' : '未设置';
+  if ($('btnLogout')) $('btnLogout').hidden = !st.hasPassword;
   $('accessPwHint').textContent = st.hasPassword ? '已启用访问密码：打开网页需要先输入密码（手机 App 里输入一次后会记住）。' : '设置后打开网页需要先输入密码（手机 App 里输入一次后会记住）。';
   const tts = st.tts || {};
   if (tts.voice) $('cfgVoice').value = tts.voice;
@@ -1736,9 +1737,15 @@ $('cfgSave').onclick = async () => {
   else payload.api = { key: '', model: $('cfgModel').value.trim() || 'qwen-plus', endpoint };
   const newPw = $('cfgAccessPw').value.trim();
   if (newPw) payload.accessPassword = newPw;
+  if (newPw) $('cfgAccessPw').value = '';
   await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   $('dlgSettings').close();
   await refreshState(); renderAll();
+};
+if ($('btnLogout')) $('btnLogout').onclick = async () => {
+  if (!confirm('退出登录？当前设备需要重新输入访问密码。')) return;
+  await fetch('/api/logout', { method: 'POST' });
+  location.reload();
 };
 $('btnClearAccessPw').onclick = async () => {
   if (!confirm('清除访问密码？清除后任何知道网址的人都能直接打开。')) return;

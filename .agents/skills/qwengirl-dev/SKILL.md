@@ -10,7 +10,7 @@ description: 开发、调试、部署「林知夏 · 夏夏」AI 女友小程序
 ## 架构速查
 
 - `app/server.js`：单文件 HTTP 服务（默认 3456，`PORT`/`HOST` 可配），所有 `/api/*` 路由、聊天、记忆、好感、角色卡、TTS、访问密码。
-- `app/core/`：增强层（`promptkit` 提示词、`memorykit` 记忆、`worldbook` 世界书、`cardkit` 角色卡、`outputkit` 输出契约、`diag`、`selftest`、`regression` 历史 bug 回归测试、`reliability` 可靠性/媒体测试、`zipkit` 备份、`storekit` 原子写入与备份轮换、`mediakit` 媒体生成独立模块）。
+- `app/core/`：增强层（`promptkit` 提示词、`memorykit` 记忆、`worldbook` 世界书、`cardkit` 角色卡、`outputkit` 输出契约、`diag`、`selftest`、`regression` 历史 bug 回归测试、`reliability` 可靠性/媒体测试、`authtest` 认证测试、`zipkit` 备份、`storekit` 原子写入与备份轮换、`mediakit` 媒体生成独立模块、`authkit` 密码哈希/会话/限速）。
 - `app/public/`：`index.html`、`app.js`、`style.css`、`console.html`、`images/`、`stickers/`。静态文件每次从磁盘读，改完刷新即生效（服务端改动才要重启）。
 - `app/data/`：运行时数据（不入库）。`config.json`、`characters.json`、`characters/<id>/{character,look,chat,memory,state,diary,card,worldbook}.json`、`mem/`、`voices/`、上传的图片视频。
 - `android/`：`MainActivity.java`（WebView，`DEFAULT_URL` 是默认服务器地址，部署时改成你自己的地址）、`build.sh`（aapt2→javac→d8→zipalign→apksigner）。
@@ -18,7 +18,7 @@ description: 开发、调试、部署「林知夏 · 夏夏」AI 女友小程序
 ## 开发流程
 
 1. 改代码前先读相关片段（`server.js` 很大，多处改过）。
-2. 语法与自测：`cd app && node -c server.js && node -c public/app.js && npm test`（`core/selftest.js` 38 项 + `core/regression.js` 117 项 + `core/reliability.js` 35 项，全过）。
+2. 语法与自测：`cd app && node -c server.js && node -c public/app.js && npm test`（`core/selftest.js` 38 项 + `core/regression.js` 117 项 + `core/reliability.js` 35 项 + `core/authtest.js` 48 项，全过）。
 3. 破坏性测试只在副本目录（`PORT=3457 node server.js`），同步文件用 `cp`。
 4. 浏览器验证用无头 Chrome + CDP。
 5. 改完追加进度记录。
@@ -38,7 +38,7 @@ description: 开发、调试、部署「林知夏 · 夏夏」AI 女友小程序
 - **视频不显示/加载慢**：用 ffmpeg 压到 720p CRF30（`-vf scale=-2:720 -c:v libx264 -crf 30 -preset veryfast -movflags +faststart -an`），原文件先备份。
 - **聊天发送失败**：先看服务器日志；再测模型接口（服务器上 `node -e "fetch(...)"`，curl 会被 Cloudflare 拦 UA）；服务端 `/api/chat` 已 try/catch 返回 502 + 具体错误，`callLLM` 60s 超时。
 - **酒馆角色卡导入**：PNG 读 `tEXt`/`iTXt`/`zTXt` 的 `chara`/`ccv3`（优先 V3），JSON 支持 V1/V2/V3；导入时 `stStripHtml` 去 HTML（保留 `<START>`）、`stFillMacros` 替换 `{{char}}`/`{{user}}`；世界书 entries 支持数组/对象、keys 数组/逗号串、position 字符串/数字。
-- **访问密码**：`config.accessPassword`，HMAC Cookie `qw_auth`；`save.config()` 是白名单，新增配置字段记得加进去。密码只存在服务器本地配置里，不要提交、不要写进文档。
+- **访问密码与会话**：`core/authkit.js`——密码用 scrypt 加盐慢哈希存 `config.accessPasswordHash`（旧明文 `config.accessPassword` 启动/登录成功时自动迁移，`save.config()` 只写哈希）；会话是随机 token，服务端 `data/sessions.json` 只存 sha256(token) 与过期时间（30 天），`/api/logout` 撤销当前会话、`/api/logout-all` 撤销全部；改密码/清密码时 `sessions.revokeAll()` 并给当前请求发新会话；登录限速 `createRateLimiter`（同 IP 10 分钟内失败 5 次锁 5 分钟，第 3/4 次递增延迟，返回 429 + Retry-After，记录到 `data/auth-log.json` 和日志）；Cookie 带 `HttpOnly; SameSite=Lax; Max-Age`，HTTPS（`x-forwarded-proto: https` 或 TLS）下加 `Secure`。`save.config()` 是白名单，新增配置字段记得加进去。密码只存在服务器本地配置里，不要提交、不要写进文档。
 - **衣橱自动换装**：`autoPickOutfit(force)` 按角色当地日期一天换一次（`state.outfitDate`），开关 `config.autoOutfit.enabled`，手动接口 `POST /api/wardrobe/random`；`/api/state`、`scheduleTick`、`doChat`、`loadCharacterData`、启动时都会触发。
 - **async 路由抛错会挂起请求**：新路由记得 try/catch 返回 JSON 错误。
 - **数据可靠性**：所有 JSON/数据写入走 `storekit.writeFileAtomic`（临时文件 + fsync + rename，上一版留 `.bak`）；读取走 `storekit.readJSONSafe`（损坏/为空时回退 `.bak` 并修好主文件）；启动时和每 6 小时 `storekit.snapshotDir(DATA, { keep: 12 })` 自动备份到 `data/backups/`（只含状态 JSON/角色数据，不含图片视频语音）；`/api/backups*` 可列出/立即备份/校验/恢复，CLI `node core/storekit.js snapshot|list|verify|restore <dataDir>`。

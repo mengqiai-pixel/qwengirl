@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <title>AI 女友</title>
 <link rel="icon" href="/images/avatar.jpg">
-<link rel="stylesheet" href="/style.css?v=20261240">
+<link rel="stylesheet" href="/style.css?v=20261241">
 </head>
 <body>
 <header>
@@ -188,8 +188,9 @@
         <div class="row" style="margin-top:8px">
           <label class="grow">访问密码（远程访问用，留空=不修改）<input id="cfgAccessPw" type="password" autocomplete="new-password" placeholder="未设置"></label>
           <button type="button" id="btnClearAccessPw" class="small ghost">清除密码</button>
+          <button type="button" id="btnLogout" class="small ghost" hidden>退出登录</button>
         </div>
-        <p class="hint" id="accessPwHint">设置后打开网页需要先输入密码（手机 App 里输入一次后会记住）。</p>
+        <p class="hint" id="accessPwHint">设置后打开网页需要先输入密码（手机 App 里输入一次后会记住）。密码以加盐哈希保存；修改密码后所有旧会话失效，当前设备会自动换新会话。</p>
         <h3>外观</h3>
         <div class="row">
           <button type="button" id="btnThemeInSettings">🌙 切换深色 / 浅色</button>
@@ -596,7 +597,7 @@
   </form>
 </dialog>
 
-<script src="/app.js?v=20261240"></script>
+<script src="/app.js?v=20261241"></script>
 <script>
 (function () {
   function check() {

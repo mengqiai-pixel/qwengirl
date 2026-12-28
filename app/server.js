@@ -11,6 +11,7 @@ const { trimHistory } = require('./core/promptkit');
 const { stripImageNote } = require('./core/outputkit');
 const storekit = require('./core/storekit');
 const mediakit = require('./core/mediakit');
+const authkit = require('./core/authkit');
 
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
@@ -90,6 +91,7 @@ const DEFAULT_CONFIG = {
   media: { enabled: true, provider: 'mock', endpoint: '', key: '', model: 'gpt-image-1', videoModel: '', timeoutMs: 120000 },
   tts: { voice: 'zh-CN-XiaoxiaoNeural', rate: '+8%', pitch: '+0Hz' },
   accessPassword: '',
+  accessPasswordHash: '',
 };
 
 const DEFAULT_CHARACTER = {
@@ -183,7 +185,7 @@ if (!state.now || typeof state.now !== 'object') state.now = { location: '', act
 if (!Array.isArray(state.statusHistory)) state.statusHistory = [];
 migrateDiary();
 const save = {
-  config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true }, media: config.media || {}, tts: config.tts, enhance: config.enhance || {}, accessPassword: config.accessPassword || '' }),
+  config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true }, media: config.media || {}, tts: config.tts, enhance: config.enhance || {}, accessPasswordHash: config.accessPasswordHash || '' }),
   character: () => saveJSON('character', character),
   chat: () => (activeStory() ? saveJSON('stories', stories) : saveJSON('chat', chat)),
   memory: () => saveJSON('memory', memories),
@@ -194,6 +196,13 @@ const save = {
   stories: () => saveJSON('stories', stories),
   scenes: () => saveJSON('scenes', scenes),
 };
+/* 旧配置里的明文访问密码自动迁移为加盐哈希（scrypt），不再明文落盘 */
+if (config.accessPassword && !config.accessPasswordHash) {
+  config.accessPasswordHash = authkit.hashPassword(String(config.accessPassword));
+  config.accessPassword = '';
+  save.config();
+  console.log('[认证] 访问密码已从明文迁移为加盐哈希（scrypt）');
+}
 const BACKUP_LOG_FILE = path.join(DATA, 'backup-log.json');
 function backupLog() { try { const a = JSON.parse(fs.readFileSync(BACKUP_LOG_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } }
 function pushBackupLog(entry) {
@@ -1898,26 +1907,40 @@ function dataFileName(url) {
 }
 function json(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); }
 
-/* ---- 访问密码（config.accessPassword 非空时启用，远程访问用） ---- */
+/* ---- 访问密码与会话（加盐慢哈希 + 服务端可撤销会话 + 登录限速） ---- */
 const AUTH_COOKIE = 'qw_auth';
-function authToken() {
-  const pw = String(config.accessPassword || '');
-  if (!pw) return '';
-  return crypto.createHmac('sha256', 'qwengirl-auth-v1').update(pw).digest('hex');
+const AUTH_LOG_FILE = path.join(DATA, 'auth-log.json');
+const sessions = authkit.createSessionStore({ file: path.join(DATA, 'sessions.json'), ttlMs: 30 * 24 * 3600 * 1000, maxSessions: 50 });
+const loginLimiter = authkit.createRateLimiter({ maxFails: 5, windowMs: 10 * 60 * 1000, lockMs: 5 * 60 * 1000, delayStepMs: 400 });
+let authLog = storekit.readJSONSafe(AUTH_LOG_FILE, []);
+if (!Array.isArray(authLog)) authLog = [];
+function logAuth(kind, ip, extra = {}) {
+  const entry = Object.assign({ at: now().toISOString(), kind, ip }, extra);
+  authLog.unshift(entry);
+  if (authLog.length > 100) authLog = authLog.slice(0, 100);
+  try { storekit.writeFileAtomic(AUTH_LOG_FILE, JSON.stringify(authLog, null, 2)); } catch {}
+  console.warn('[认证] ' + kind + ' ip=' + ip + (extra.note ? ' ' + extra.note : ''));
 }
-function parseCookies(req) {
-  const out = {};
-  String(req.headers.cookie || '').split(';').forEach(part => {
-    const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
-  });
-  return out;
+function hasAccessPassword() { return !!(config.accessPasswordHash || config.accessPassword); }
+function verifyAccessPassword(pw) {
+  if (config.accessPasswordHash) return authkit.verifyPassword(pw, config.accessPasswordHash);
+  const plain = String(config.accessPassword || '');
+  if (!plain) return false;
+  const ok = authkit.verifyPassword(pw, plain);
+  if (ok) {
+    config.accessPasswordHash = authkit.hashPassword(plain);
+    config.accessPassword = '';
+    save.config();
+    console.log('[认证] 访问密码已从明文迁移为加盐哈希（scrypt）');
+  }
+  return ok;
 }
 function isAuthed(req) {
-  const tok = authToken();
-  if (!tok) return true;
-  return parseCookies(req)[AUTH_COOKIE] === tok;
+  if (!hasAccessPassword()) return true;
+  const tok = authkit.parseCookies(req)[AUTH_COOKIE];
+  return !!sessions.verify(tok);
 }
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
 function loginPage() {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>林知夏</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#FAF5EC;color:#2F2A26;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
@@ -1949,18 +1972,45 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const p = u.pathname;
 
-  if (config.accessPassword) {
+  if (hasAccessPassword()) {
     if (p === '/api/login' && req.method === 'POST') {
+      const ip = authkit.clientIp(req);
+      const gate = loginLimiter.check(ip);
+      if (gate.blocked) {
+        logAuth('locked', ip, { note: '登录被限速，还需等待 ' + gate.retryAfterSec + ' 秒' });
+        res.setHeader('Retry-After', String(gate.retryAfterSec));
+        return json(res, 429, { error: '尝试次数太多，请 ' + gate.retryAfterSec + ' 秒后再试', retryAfter: gate.retryAfterSec });
+      }
       const d = await body(req);
       const pw = String(d.password || '');
-      const want = String(config.accessPassword);
-      const ok = pw.length === want.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(want));
-      if (!ok) return json(res, 401, { error: '密码不对' });
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': `${AUTH_COOKIE}=${authToken()}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax` });
+      if (!verifyAccessPassword(pw)) {
+        const st = loginLimiter.fail(ip);
+        logAuth(st.blocked ? 'locked' : 'fail', ip, { fails: st.fails, note: st.blocked ? '连续失败 ' + st.fails + ' 次，锁定 ' + st.retryAfterSec + ' 秒' : '连续失败 ' + st.fails + ' 次' });
+        if (st.delayMs) await sleepMs(st.delayMs);
+        if (st.blocked) {
+          res.setHeader('Retry-After', String(st.retryAfterSec));
+          return json(res, 429, { error: '尝试次数太多，请 ' + st.retryAfterSec + ' 秒后再试', retryAfter: st.retryAfterSec });
+        }
+        return json(res, 401, { error: '密码不对' });
+      }
+      loginLimiter.success(ip);
+      const token = sessions.create({ ip, ua: String(req.headers['user-agent'] || '') });
+      logAuth('ok', ip);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': authkit.cookieHeader(AUTH_COOKIE, token, { maxAge: sessions.ttlSec, secure: authkit.isHttps(req) }) });
       return res.end(JSON.stringify({ ok: true }));
     }
     if (p === '/api/logout' && req.method === 'POST') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': `${AUTH_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` });
+      const tok = authkit.parseCookies(req)[AUTH_COOKIE];
+      const revoked = tok ? sessions.revoke(tok) : false;
+      if (revoked) logAuth('logout', authkit.clientIp(req));
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': authkit.cookieHeader(AUTH_COOKIE, '', { maxAge: 0, secure: authkit.isHttps(req) }) });
+      return res.end(JSON.stringify({ ok: true, revoked }));
+    }
+    if (p === '/api/logout-all' && req.method === 'POST') {
+      if (!isAuthed(req)) return json(res, 401, { error: '需要访问密码', needLogin: true });
+      sessions.revokeAll();
+      logAuth('logout-all', authkit.clientIp(req));
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': authkit.cookieHeader(AUTH_COOKIE, '', { maxAge: 0, secure: authkit.isHttps(req) }) });
       return res.end(JSON.stringify({ ok: true }));
     }
     if (!isAuthed(req)) {
@@ -1995,7 +2045,7 @@ const server = http.createServer(async (req, res) => {
       days: daysTogether(), metAt: state.metAt, emotion: state.emotion, emotionLabel: emotionLabel(),
       followups: state.followups, gifts: state.gifts, giftCatalog: GIFTS,
       diaryCount: diary.length,
-      hasPassword: !!config.accessPassword,
+      hasPassword: hasAccessPassword(),
       activeId, characters: listCharacters(), stickers: allStickers(), gallery, galleryCategories: GALLERY_CATEGORIES,
       stories: storiesPublic(), activeStoryId, activeStory: activeStory() ? storyMeta(activeStory()) : null, storyTemplates: STORY_TEMPLATES,
       scenes: scenesPublic(), sceneCategories: SCENE_CATEGORIES, now: state.now, statusHistory: (state.statusHistory || []).slice(-40),
@@ -2760,7 +2810,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (d.enhance) { config.enhance = Object.assign({}, config.enhance || {}, d.enhance); enhAttach(); }
     if (d.media) config.media = Object.assign({}, DEFAULT_CONFIG.media, config.media || {}, d.media);
-    if (d.accessPassword !== undefined) config.accessPassword = String(d.accessPassword || '').trim().slice(0, 64);
+    if (d.accessPassword !== undefined) {
+      const pw = String(d.accessPassword || '').trim().slice(0, 64);
+      config.accessPasswordHash = pw ? authkit.hashPassword(pw) : '';
+      config.accessPassword = '';
+      sessions.revokeAll();
+      if (pw) {
+        const token = sessions.create({ ip: authkit.clientIp(req), ua: String(req.headers['user-agent'] || '') });
+        res.setHeader('Set-Cookie', authkit.cookieHeader(AUTH_COOKIE, token, { maxAge: sessions.ttlSec, secure: authkit.isHttps(req) }));
+      }
+      logAuth(pw ? 'password-set' : 'password-cleared', authkit.clientIp(req));
+    }
     if (d.character) {
       const c = d.character;
       if (typeof c.name === 'string' && c.name.trim()) character.name = c.name.trim().slice(0, 20);
