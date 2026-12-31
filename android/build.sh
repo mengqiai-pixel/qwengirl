@@ -25,7 +25,7 @@ echo "[1/7] aapt2 compile"
 "$BT/aapt2.exe" compile --dir res -o build/res.zip
 
 echo "[2/7] aapt2 link"
-"$BT/aapt2.exe" link -o build/app-unsigned.apk -I "$PLAT_W" --manifest AndroidManifest.xml build/res.zip --java build/gen --min-sdk-version 24 --target-sdk-version 34 --version-code 10 --version-name 1.9
+"$BT/aapt2.exe" link -o build/app-unsigned.apk -I "$PLAT_W" --manifest AndroidManifest.xml build/res.zip --java build/gen --min-sdk-version 24 --target-sdk-version 34 --version-code 11 --version-name 1.10
 
 echo "[3/7] javac"
 "$JAVAC" -source 8 -target 8 -encoding UTF-8 -classpath "$PLAT_W" -d build/classes build/gen/com/qwengirl/zhixia/R.java java/com/qwengirl/zhixia/UrlPolicy.java java/com/qwengirl/zhixia/MainActivity.java 2>&1 | grep -v "warning:" || true

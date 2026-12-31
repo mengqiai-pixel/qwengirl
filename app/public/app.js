@@ -1155,7 +1155,12 @@ $('btnTts').onclick = () => {
 
 /* ---------- 语音输入（APK 里优先走原生 SpeechRecognizer 桥；浏览器走 Web Speech API） ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const NATIVE_VOICE = !!(window.ZhixiaNative && typeof window.ZhixiaNative.startVoiceInput === 'function');
+let BRIDGE = 'none';
+try {
+  if (window.ZhixiaNative && typeof window.ZhixiaNative.ping === 'function' && window.ZhixiaNative.ping() === 'zhixia-bridge') BRIDGE = 'ok';
+  else if (window.ZhixiaNative) BRIDGE = 'old';
+} catch { BRIDGE = 'err'; }
+const NATIVE_VOICE = BRIDGE === 'ok';
 let recog = null, listening = false, nativeActive = false, nativeVoiceBase = '', nativeVoiceTimer = null;
 const MIC_ERRORS = {
   'not-allowed': '没有麦克风权限：请在浏览器/系统设置里允许麦克风，或直接用文字输入',
@@ -1199,13 +1204,14 @@ $('btnMic').onclick = () => {
     else if (recog) { try { recog.stop(); } catch {} }
     return;
   }
+  if (BRIDGE === 'old' || BRIDGE === 'err') { showToast('当前 App 版本过旧，请安装新版 APK 后再用语音输入'); return; }
   if (NATIVE_VOICE) {
     nativeActive = true;
     nativeVoiceBase = $('input').value;
     listening = true; $('btnMic').classList.add('on'); $('btnMic').textContent = '⏹';
     clearNativeVoiceTimer();
     nativeVoiceTimer = setTimeout(() => {
-      if (listening && nativeActive) { resetMic(); showToast('语音输入没有响应，请直接用文字输入'); }
+      if (listening && nativeActive) { resetMic(); showToast('语音输入没有响应，请直接用文字输入（桥接无响应）'); }
     }, 1500);
     try { window.ZhixiaNative.startVoiceInput(); } catch { resetMic(); showToast('语音输入启动失败，请直接用文字输入'); }
     return;
@@ -1219,7 +1225,7 @@ $('btnMic').onclick = () => {
     const base = $('input').value;
     let started = false;
     listening = true; $('btnMic').classList.add('on'); $('btnMic').textContent = '⏹';
-    setTimeout(() => { if (listening && !started) { try { recog.stop(); } catch {} resetMic(); showToast('语音输入没有响应，请直接用文字输入'); } }, 2500);
+    setTimeout(() => { if (listening && !started) { try { recog.stop(); } catch {} resetMic(); showToast('语音输入没有响应，请直接用文字输入（浏览器识别无响应）'); } }, 2500);
     recog.onstart = () => { started = true; };
     recog.onresult = ev => {
       let txt = '';
@@ -1240,6 +1246,20 @@ $('btnMic').onclick = () => {
     showToast('语音输入启动失败，请直接用文字输入');
   }
 };
+
+function renderClientInfo() {
+  const el = $('clientInfo');
+  if (!el) return;
+  if (BRIDGE === 'ok') {
+    let v = '', ready = '';
+    try { v = window.ZhixiaNative.version ? window.ZhixiaNative.version() : ''; } catch {}
+    try { ready = window.ZhixiaNative.voiceReady && window.ZhixiaNative.voiceReady() ? '系统语音识别可用' : '系统语音识别不可用'; } catch {}
+    el.textContent = '客户端：Android App ' + (v || '?') + ' · 语音桥正常' + (ready ? ' · ' + ready : '');
+  } else if (BRIDGE === 'old') el.textContent = '客户端：Android App 旧版（语音桥不可用，请安装新版 APK）';
+  else if (BRIDGE === 'err') el.textContent = '客户端：Android App（语音桥异常，请安装新版 APK）';
+  else el.textContent = '客户端：浏览器（网页版）';
+}
+renderClientInfo();
 
 /* ---------- 记忆（权重 / 置顶 / 淡化） ---------- */
 function stars(n) { return '★'.repeat(n) + '☆'.repeat(5 - n); }

@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
         s.setGeolocationEnabled(false);
         s.setSaveFormData(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.9");
+        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.10");
         web.setBackgroundColor(Color.parseColor("#FAF5EC"));
         web.addJavascriptInterface(new VoiceBridge(this), "ZhixiaNative");
         web.setWebViewClient(new WebViewClient() {
@@ -404,6 +404,21 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String ping() {
+            return "zhixia-bridge";
+        }
+
+        @JavascriptInterface
+        public String version() {
+            return "1.10";
+        }
+
+        @JavascriptInterface
+        public boolean voiceReady() {
+            try { return SpeechRecognizer.isRecognitionAvailable(activity); } catch (Exception e) { return false; }
+        }
+
+        @JavascriptInterface
         public void startVoiceInput() {
             activity.runOnUiThread(activity::startVoiceInputFromJs);
         }
@@ -415,11 +430,11 @@ public class MainActivity extends Activity {
     }
 
     private void startVoiceInputFromJs() {
+        jsVoiceStart();
         if (!UrlPolicy.isTrustedHost(UrlPolicy.hostOf(web.getUrl()), serverHost())) {
             jsVoiceError("not-allowed");
             return;
         }
-        jsVoiceStart();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingVoiceStart = true;
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
@@ -518,18 +533,20 @@ public class MainActivity extends Activity {
     }
 
     private void jsVoiceStart() {
-        if (web == null) return;
-        web.evaluateJavascript("window.onNativeVoiceStart && window.onNativeVoiceStart()", null);
+        evalJs("window.onNativeVoiceStart && window.onNativeVoiceStart()");
     }
 
     private void jsVoiceResult(String text, boolean isFinal) {
-        if (web == null) return;
-        web.evaluateJavascript("window.onNativeVoiceResult && window.onNativeVoiceResult(" + JSONObject.quote(text) + "," + (isFinal ? "true" : "false") + ")", null);
+        evalJs("window.onNativeVoiceResult && window.onNativeVoiceResult(" + JSONObject.quote(text) + "," + (isFinal ? "true" : "false") + ")");
     }
 
     private void jsVoiceError(String code) {
+        evalJs("window.onNativeVoiceError && window.onNativeVoiceError(" + JSONObject.quote(code) + ")");
+    }
+
+    private void evalJs(String js) {
         if (web == null) return;
-        web.evaluateJavascript("window.onNativeVoiceError && window.onNativeVoiceError(" + JSONObject.quote(code) + ")", null);
+        try { web.evaluateJavascript(js, null); } catch (Exception ignored) {}
     }
 
     @Override
