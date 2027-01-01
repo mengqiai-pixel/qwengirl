@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const voicekit = require('./voicekit');
+const asrkit = require('./asrkit');
 
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -177,6 +178,44 @@ function makePipeline(overrides = {}, opts = {}) {
     ok('安卓原生语音桥：JS 接口 + SpeechRecognizer + 权限', /addJavascriptInterface\(new VoiceBridge\(this\), "ZhixiaNative"\)/.test(mainSrc) && /public static final class VoiceBridge/.test(mainSrc) && /public String ping\(\)/.test(mainSrc) && /zhixia-bridge/.test(mainSrc) && /public boolean voiceReady\(\)/.test(mainSrc) && /SpeechRecognizer\.createSpeechRecognizer/.test(mainSrc) && /RECORD_AUDIO/.test(mainSrc) && /onNativeVoiceResult/.test(mainSrc) && /onNativeVoiceError/.test(mainSrc) && /onNativeVoiceStart/.test(mainSrc));
     ok('安卓离线提示与恢复：离线覆盖层 + 网络回调 + 重试', /buildOfflineView\(\)/.test(mainSrc) && /registerDefaultNetworkCallback/.test(mainSrc) && /showOffline\("网络已断开，恢复后会自动重连"\)/.test(mainSrc) && /retryLoad\(\)/.test(mainSrc));
     ok('安卓清单声明语音识别服务查询', /android\.speech\.RecognitionService/.test(fs.readFileSync(path.join(androidDir, 'AndroidManifest.xml'), 'utf8')));
+  }
+
+  console.log('\n[10] 语音识别（录音上传 /api/asr）');
+  {
+    const raw = '{"result":[]}\n{"result":[{"alternative":[{"transcript":"低置信度","confidence":0.3}],"final":true}],"result_index":0}\n{"result":[{"alternative":[{"transcript":"今天天气真不错","confidence":0.91}],"final":true}],"result_index":0}\n';
+    const parsed = asrkit.parseResponse(raw);
+    ok('解析响应取置信度最高的文字', parsed.text === '今天天气真不错' && Math.abs(parsed.confidence - 0.91) < 1e-6);
+    ok('解析空响应返回空文字', asrkit.parseResponse('{"result":[]}\n').text === '' && asrkit.parseResponse('').text === '');
+    const calls = [];
+    const asr = asrkit.createAsr({
+      key: 'TESTKEY',
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init });
+        return { ok: true, status: 200, text: async () => raw };
+      },
+    });
+    const pcm = Buffer.alloc(3200, 1);
+    const out = await asr.recognize(pcm, { rate: 16000, lang: 'zh-CN' });
+    ok('识别请求地址与请求头正确', calls.length === 1 && /speech-api\/v2\/recognize\?output=json&lang=zh-CN&key=TESTKEY/.test(calls[0].url) && calls[0].init.headers['Content-Type'] === 'audio/l16; rate=16000' && calls[0].init.method === 'POST');
+    ok('识别请求体是 PCM 原始字节', Buffer.isBuffer(calls[0].init.body) && calls[0].init.body.length === 3200);
+    ok('识别返回文字与置信度', out.text === '今天天气真不错' && out.confidence > 0.9);
+    let shortErr = '';
+    try { await asr.recognize(Buffer.alloc(100)); } catch (e) { shortErr = e.message; }
+    ok('录音太短会被拒绝', /录音太短/.test(shortErr));
+    let noSpeech = '';
+    try {
+      const emptyAsr = asrkit.createAsr({ fetchImpl: async () => ({ ok: true, status: 200, text: async () => '{"result":[]}\n' }) });
+      await emptyAsr.recognize(Buffer.alloc(3200));
+    } catch (e) { noSpeech = e.message; }
+    ok('识别结果为空时报没听清', /没听清/.test(noSpeech));
+    let httpErr = '';
+    try {
+      const badAsr = asrkit.createAsr({ fetchImpl: async () => ({ ok: false, status: 503, text: async () => '' }) });
+      await badAsr.recognize(Buffer.alloc(3200));
+    } catch (e) { httpErr = e.message; }
+    ok('识别接口非 200 时报错', /503/.test(httpErr));
+    ok('server.js 接入 /api/asr', /const asrkit = require\('\.\/core\/asrkit'\);/.test(serverSrc) && /const asr = asrkit\.createAsr\(/.test(serverSrc) && /p === '\/api\/asr' && req\.method === 'POST'/.test(serverSrc) && /asr\.recognize\(pcm, \{ rate: Number\(d\.rate\) \|\| 16000/.test(serverSrc));
+    ok('前端有录音上传识别与降级链', /function encodePcm16\(/.test(appSrc) && /async function startWebAsr\(/.test(appSrc) && /function stopWebAsr\(/.test(appSrc) && /fetch\('\/api\/asr'/.test(appSrc) && /VOICE_FALLBACK_CODES/.test(appSrc) && /CAN_WEB_ASR/.test(appSrc));
   }
 
   console.log('\n通过 ' + pass + ' / 失败 ' + fail);

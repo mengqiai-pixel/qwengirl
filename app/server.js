@@ -13,6 +13,7 @@ const storekit = require('./core/storekit');
 const mediakit = require('./core/mediakit');
 const authkit = require('./core/authkit');
 const voicekit = require('./core/voicekit');
+const asrkit = require('./core/asrkit');
 
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
@@ -1058,7 +1059,15 @@ async function writeDiary(dateStr) {
 function llmConfigured() {
   return !!(config.api.key || (config.api.endpoint && config.api.endpoint !== DEFAULT_CONFIG.api.endpoint));
 }
-async function callLLM(messages, model) {
+/* 上游网关的内容审核会随机把正常回复替换成固定套话（如「抱歉，我无法回答这个问题。」），
+   这类短回复必须当失败处理：否则会被当成她的回复存进聊天记录，表现就是「她不回话」。 */
+const REFUSAL_RE = /无法回答|无法给到|无法提供|无法回复|不能回答|未找到相关|没有找到相关|不便回答|无法协助/;
+function isRefusalContent(text) {
+  const t = String(text || '').replace(/\s+/g, '');
+  if (!t) return true;
+  return t.length <= 60 && REFUSAL_RE.test(t);
+}
+async function callLLMOnce(messages, model) {
   const { endpoint, key } = config.api;
   if (!endpoint) throw new Error('未配置接口地址');
   const headers = { 'Content-Type': 'application/json' };
@@ -1077,6 +1086,25 @@ async function callLLM(messages, model) {
   const content = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
   if (!String(content).trim()) throw new Error('模型返回为空');
   return content;
+}
+/* 带拒答重试的调用：固定拒答 / 空回复 / 5xx 都重试，最多 api.refusalRetry 次（默认 3） */
+async function callLLM(messages, model) {
+  const tries = Math.max(1, Math.min(5, parseInt(config.api.refusalRetry) || 3));
+  let lastErr = null;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const c = await callLLMOnce(messages, model);
+      if (!isRefusalContent(c)) return c;
+      lastErr = new Error('上游内容审核拦截（固定拒答）：' + String(c).slice(0, 40));
+      console.warn('[LLM] 第' + (i + 1) + '/' + tries + '次收到上游固定拒答，重试：' + String(c).replace(/\s+/g, '').slice(0, 30));
+    } catch (e) {
+      lastErr = e;
+      if (/未配置接口地址|接口 4\d\d/.test(String(e && e.message))) break;
+      console.warn('[LLM] 第' + (i + 1) + '/' + tries + '次调用失败：' + (e && e.message));
+    }
+    if (i < tries - 1) await new Promise(r => setTimeout(r, 600 + i * 500));
+  }
+  throw lastErr || new Error('模型调用失败');
 }
 function parseMeta(text) {
   const lines = text.trim().split('\n');
@@ -1620,6 +1648,7 @@ async function googleTTS(text) {
   return buf;
 }
 /* 语音链路：主链路 → 备用链路 → 只发文字（超时/重试/熔断/缓存/日志都在 core/voicekit.js） */
+const asr = asrkit.createAsr({ url: (config.asr && config.asr.url) || asrkit.DEFAULT_URL, key: process.env.ASR_KEY || (config.asr && config.asr.key) || asrkit.DEFAULT_KEY, lang: (config.asr && config.asr.lang) || 'zh-CN', timeoutMs: 20000 });
 const voicePipeline = voicekit.createVoicePipeline({
   providers: {
     edge: { fn: (text, o) => edgeTTS(text, o), timeoutMs: 20000, retries: 1, mime: 'audio/mpeg' },
@@ -2992,6 +3021,25 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(file).pipe(res);
     }
     catch { res.writeHead(404); return res.end(); }
+  }
+  if (p === '/api/asr' && req.method === 'POST') {
+    const d = await body(req);
+    if (d.__tooLarge) return json(res, 413, { error: '录音太大' });
+    const b64 = String(d.pcm || d.audio || '').replace(/^data:[^,]*,/, '');
+    if (!b64) return json(res, 400, { error: '没有音频' });
+    if (b64.length > 3 * 1024 * 1024) return json(res, 413, { error: '录音太长' });
+    const pcm = Buffer.from(b64, 'base64');
+    if (pcm.length < 1600) return json(res, 400, { error: '录音太短' });
+    try {
+      const out = await asr.recognize(pcm, { rate: Number(d.rate) || 16000, lang: d.lang || 'zh-CN' });
+      console.log('[语音识别] ok chars=' + out.text.length + ' confidence=' + out.confidence);
+      return json(res, 200, { text: out.text, confidence: out.confidence });
+    } catch (e) {
+      const msg = String((e && e.message) || '语音识别失败');
+      if (/没听清/.test(msg)) return json(res, 200, { text: '' });
+      console.warn('[语音识别] 失败：' + msg);
+      return json(res, 502, { error: '语音识别暂时不可用，请直接用文字输入' });
+    }
   }
   if (p === '/api/tts/voices' && req.method === 'GET') {
     return json(res, 200, { voices: voiceCatalogAll(), current: config.tts, chain: voicePipeline.chainFor(config.tts.voice), engine: { alive: await engineAlive(), starting: !!engineStarting, installed: fs.existsSync(ENGINE_PY), error: engineLastError } });
