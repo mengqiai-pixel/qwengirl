@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <title>AI 女友</title>
 <link rel="icon" href="/images/avatar.jpg">
-<link rel="stylesheet" href="/style.css?v=20261250">
+<link rel="stylesheet" href="/style.css?v=20261251">
 </head>
 <body>
 <div id="offlineBar" class="offline-bar" hidden>网络已断开，恢复后会自动重连…</div>
@@ -139,12 +139,13 @@
         </label>
         <div class="row" style="align-items:center;margin:2px 0 6px">
           <button type="button" id="btnLlmTest" class="small">🔌 测试连接</button>
+          <button type="button" id="btnClearLlmKey" class="small ghost" title="清除已保存的 API Key">清除 Key</button>
           <span class="sub" id="llmTestResult" style="font-size:12px"></span>
         </div>
         <p class="hint">常用地址：智谱GLM https://open.bigmodel.cn/api/paas/v4 ｜ 通义 https://dashscope.aliyuncs.com/compatible-mode/v1 ｜ DeepSeek https://api.deepseek.com/v1。留空 Key 且用默认地址则用本地内置回复；本地/免 Key 接口可只填接口地址和模型名。上下文读取量越大越记得住前文，但更慢、更费 token，默认 16 条（2~100）。</p>
         <h3>亲密模式</h3>
         <label class="chk"><input id="cfgIntimacy" type="checkbox"> 开启（成人向：亲密话题更主动直白，不回避）</label>
-        <p class="hint">仅对成年角色生效。开启后她在亲密对话里会更主动、更直白，平时也会更放松地表达喜欢；关闭则保持克制风格。</p>
+        <p class="hint" id="intimacyHint">仅对成年角色生效。亲密度达到 80 才能开启。开启后她在亲密对话里会更主动、更直白，平时也会更放松地表达喜欢；关闭则保持克制风格。</p>
         <h3>好感度</h3>
         <label class="chk"><input id="cfgChatAff" type="checkbox"> 每次聊天自动增加好感度（模型没给加分时兜底）</label>
         <div class="row">
@@ -155,6 +156,30 @@
         <h3>衣橱</h3>
         <label class="chk"><input id="cfgAutoOutfit" type="checkbox"> 每天自己随机换一套衣服</label>
         <p class="hint">开启后，每天（按她的当地时间）第一次打开或聊天时，她会从衣橱里随机挑一套换上，并记进「此刻的她」足迹；衣橱里至少两套才会换，尽量不连着穿同一套。也可以点衣橱右上角「🎲 随机换一套」手动让她换。</p>
+        <h3>生图 / 视频接口</h3>
+        <label class="chk"><input id="cfgMediaEnabled" type="checkbox"> 开启（聊天里让她画图 / 生成视频，以及切换场景后发图）</label>
+        <label>接口类型
+          <select id="cfgMediaProvider">
+            <option value="mock">本地占位（不联网，仅测试流程）</option>
+            <option value="openai">OpenAI 兼容（/images/generations、/videos/generations）</option>
+          </select>
+        </label>
+        <label>接口地址 <input id="cfgMediaEndpoint" placeholder="https://api.openai.com/v1 或你自己的生图接口地址"></label>
+        <label>API Key <input id="cfgMediaKey" type="password" autocomplete="new-password" placeholder="留空不修改"></label>
+        <div class="row">
+          <label class="grow">生图模型 <input id="cfgMediaModel" placeholder="gpt-image-1 / dall-e-3 / …"></label>
+          <label class="grow">视频模型（可选） <input id="cfgMediaVideoModel" placeholder="sora-2 / …"></label>
+        </div>
+        <div class="row" style="margin:2px 0 6px">
+          <button type="button" id="btnClearMediaKey" class="small ghost" title="清除已保存的生图接口 Key">清除 Key</button>
+        </div>
+        <p class="hint">接口地址、Key、模型都可以自己填：OpenAI 兼容格式，POST {接口地址}/images/generations（或 /videos/generations），请求体带 model 和 prompt，返回 data[0].b64_json 或 data[0].url。</p>
+        <h3>场景发图</h3>
+        <label class="chk"><input id="cfgScenePhoto" type="checkbox"> 切换场景后有一定几率发照片 / 视频</label>
+        <div class="row">
+          <label class="inline">几率 <input id="cfgScenePhotoChance" type="number" min="0" max="100" step="5"> %</label>
+        </div>
+        <p class="hint">换场景（手动切换或她自己换地方）后按几率发一条：按场景描述词调用上面的生图接口生成一张图，或者从相册 / 衣橱里挑一张图片或视频发给你。生图接口没配好时只从相册 / 衣橱里挑。</p>
         <h3>主动消息</h3>
         <label class="chk"><input id="cfgProactive" type="checkbox"> 开启（早安 / 晚安 / 跟进 / 长时间没聊主动找你）</label>
         <div class="row">
@@ -600,7 +625,7 @@
   </form>
 </dialog>
 
-<script src="/app.js?v=20261250"></script>
+<script src="/app.js?v=20261251"></script>
 <script>
 (function () {
   function check() {

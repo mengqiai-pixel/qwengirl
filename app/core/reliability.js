@@ -121,7 +121,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok('媒体路由存在', ['/api/media/generate', '/api/media/jobs', '/api/media/cancel', '/api/media/retry'].every(x => serverSrc.includes(x)));
   ok('备份路由存在', ['/api/backups', '/api/backups/create', '/api/backups/restore', '/api/backups/verify'].every(x => serverSrc.includes(x)));
   ok('启动时自动备份 + 每 6 小时轮换', /storekit\.snapshotDir\(DATA, \{ keep: 12, label: 'auto' \}\)/.test(serverSrc) && /6 \* 3600 \* 1000/.test(serverSrc));
-  ok('媒体任务完成后推送到聊天', /pushMsg\('assistant', '（画好了）'/.test(serverSrc) && /pushMsg\('assistant', '（视频做好了）'/.test(serverSrc));
+  ok('媒体任务完成后推送到聊天', /const text = job\.caption \|\| \(job\.kind === 'video' \? '（视频做好了）' : '（画好了）'\);/.test(serverSrc) && /pushMsg\('assistant', text, \{ video: job\.result\.file/.test(serverSrc) && /pushMsg\('assistant', text, \{ image: job\.result\.file/.test(serverSrc));
   ok('前端有生图按钮与视频消息渲染', /id="btnMediaGen"/.test(htmlSrc) && /video class="msg-img"/.test(appSrc));
   ok('前端有自动备份按钮', /id="btnBackupNow"/.test(htmlSrc) && /id="btnBackupRestore"/.test(htmlSrc) && /\/api\/backups\/create/.test(appSrc));
 

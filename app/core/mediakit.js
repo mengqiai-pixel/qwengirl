@@ -89,6 +89,9 @@ function createMediaKit({ dataDir, getConfig, onUpdate, fetchImpl } = {}) {
       status: 'queued',
       deliver: opts.deliver === 'none' ? 'none' : 'chat',
       chatId: String(opts.chatId || ''),
+      caption: String(opts.caption || '').slice(0, 80),
+      source: opts.source === 'scene' ? 'scene' : '',
+      scene: String(opts.scene || '').slice(0, 40),
       result: null, error: '', attempts: 0,
       createdAt: nowIso(), updatedAt: nowIso(),
     };

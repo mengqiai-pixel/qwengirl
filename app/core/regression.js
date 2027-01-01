@@ -223,7 +223,7 @@ function block(src, startRe, endRe) {
   has('聊天前会触发每日换装', /async function doChat\(userText, extra = \{\}\) \{\s*autoPickOutfit\(\);/);
   has('启动时触发每日换装', /server\.listen\(PORT, HOST, \(\) => \{\s*autoPickOutfit\(\);/);
   has('手动随机换装接口存在', /p === '\/api\/wardrobe\/random' && req\.method === 'POST'/);
-  has('配置保存包含 autoOutfit', /autoOutfit: config\.autoOutfit \|\| \{ enabled: true \}, media: config\.media \|\| \{\}, tts: config\.tts/);
+  has('配置保存包含 autoOutfit', /autoOutfit: config\.autoOutfit \|\| \{ enabled: true \},[\s\S]{0,120}media: config\.media \|\| \{\}, tts: config\.tts/);
   has('/api/config 支持 autoOutfit', /if \(d\.autoOutfit\) config\.autoOutfit = \{ enabled: d\.autoOutfit\.enabled !== false \};/);
   has('设置里有「每天自己随机换一套衣服」开关', /id="cfgAutoOutfit"/, htmlSrc);
   has('衣橱有「随机换一套」按钮', /id="btnRandomOutfit"/, htmlSrc);
@@ -255,6 +255,55 @@ function block(src, startRe, endRe) {
     ok('输出契约要求 status.activity 跟着地点换、简短日常', /换了地点，activity 也要换成新地点里会做的事，不要沿用上一个地点的动作/.test(read('core/promptkit.js')) && /不超过 15 字/.test(read('core/promptkit.js')));
     ok('前端「此刻的她」有换个动作按钮并调用 /api/status/roll', /id="btnNowRoll"/.test(appSrc) && /\/api\/status\/roll/.test(appSrc));
     ok('前端切换场景后提示新动作', /已切换到 ' \+ sc\.name/.test(appSrc) && /showToast\('已切换到 '/.test(appSrc));
+  }
+
+  console.log('\n[23] 亲密模式：亲密度达到 80 才能开启');
+  {
+    ok('门槛常量 80', /const INTIMACY_MIN_AFFECTION = 80;/.test(serverSrc));
+    ok('/api/config 低于门槛拒绝开启亲密模式', /if \(d\.intimacyMode === true && !config\.intimacyMode && state\.affection < INTIMACY_MIN_AFFECTION\) \{\s*return json\(res, 400, \{ error: '亲密度达到 ' \+ INTIMACY_MIN_AFFECTION \+ ' 才能开启亲密模式（当前 ' \+ Math\.round\(state\.affection\) \+ '）' \}\);\s*\}/.test(serverSrc));
+    ok('已开启时保存其它设置不因低于门槛报错', /!config\.intimacyMode && state\.affection < INTIMACY_MIN_AFFECTION/.test(serverSrc));
+    ok('导入存档也不能绕过门槛', /if \(d\.config\.intimacyMode !== undefined\) config\.intimacyMode = !!d\.config\.intimacyMode && state\.affection >= INTIMACY_MIN_AFFECTION;/.test(serverSrc));
+    ok('/api/state 下发门槛值', /intimacyMin: INTIMACY_MIN_AFFECTION/.test(serverSrc));
+    ok('前端低于门槛禁用开关并显示当前亲密度', /const intimacyMin = st\.intimacyMin \|\| 80;/.test(appSrc) && /\$\('cfgIntimacy'\)\.disabled = !st\.intimacyMode && affNow < intimacyMin;/.test(appSrc) && /亲密度达到 \$\{intimacyMin\} 才能开启（当前 \$\{affNow\}\/100/.test(appSrc));
+    ok('前端保存失败会提示而不是静默关闭', /if \(!r\.ok\) \{ alert\(j\.error \|\| '保存失败'\); return; \}/.test(appSrc));
+  }
+
+  console.log('\n[24] 设置菜单：只展开选中的分组，其余折叠');
+  {
+    ok('设置弹窗按 h3 分组折叠', /function initSettingsAccordion\(\)/.test(appSrc) && /dlg\.querySelectorAll\('\.dlg-grid > \.col'\)/.test(appSrc) && /el\.tagName === 'H3'/.test(appSrc) && /s\.body\.hidden = !on;/.test(appSrc));
+    ok('启动时初始化并默认展开第一节', /\ninitSettingsAccordion\(\);\n/.test(appSrc) && /open\(secs\[0\] \|\| null\);/.test(appSrc));
+    ok('手风琴样式（标题可点、展开箭头、折叠隐藏）', /\.dlg \.set-sec>h3\.set-sec-head\{/.test(cssSrc) && /\.dlg \.set-sec\.open>h3\.set-sec-head::after\{transform:rotate\(90deg\)/.test(cssSrc) && /\.set-sec-body\[hidden\]\{display:none\}/.test(cssSrc));
+  }
+
+  console.log('\n[25] 场景发图：换场景后按场景描述生图或从相册发图片/视频');
+  {
+    const sm = require('./scenemedia');
+    ok('默认几率 35%、开关默认开，几率限制在 0~100', sm.normalizeConfig(undefined).enabled === true && sm.normalizeConfig(undefined).chance === 35 && sm.normalizeConfig({ chance: 120 }).chance === 100 && sm.normalizeConfig({ chance: -5 }).chance === 0 && sm.normalizeConfig({ enabled: false }).enabled === false);
+    ok('没换地点不发', sm.shouldSend({ prevLocation: '卧室', nextLocation: '卧室', config: { enabled: true, chance: 100 }, rand: () => 0 }) === false);
+    ok('关闭开关不发', sm.shouldSend({ prevLocation: '卧室', nextLocation: '吧台', config: { enabled: false, chance: 100 }, rand: () => 0 }) === false);
+    ok('几率 0 不发', sm.shouldSend({ prevLocation: '卧室', nextLocation: '吧台', config: { enabled: true, chance: 0 }, rand: () => 0 }) === false);
+    ok('命中几率才发', sm.shouldSend({ prevLocation: '卧室', nextLocation: '吧台', config: { enabled: true, chance: 50 }, rand: () => 0.2 }) === true && sm.shouldSend({ prevLocation: '卧室', nextLocation: '吧台', config: { enabled: true, chance: 50 }, rand: () => 0.8 }) === false);
+    ok('冷却期内不重复发', sm.shouldSend({ prevLocation: '卧室', nextLocation: '吧台', config: { enabled: true, chance: 100 }, rand: () => 0, nowMs: 100000, lastAt: new Date(60000).toISOString() }) === false && sm.shouldSend({ prevLocation: '卧室', nextLocation: '吧台', config: { enabled: true, chance: 100 }, rand: () => 0, nowMs: 300000, lastAt: new Date(60000).toISOString() }) === true);
+    ok('生图接口没配好时不算可用（mock 占位不算）', sm.canGenerate({ media: { enabled: true, provider: 'mock', endpoint: 'http://x', model: 'm' } }) === false && sm.canGenerate({ media: { enabled: true, provider: 'openai', endpoint: '', model: 'm' } }) === false && sm.canGenerate({ media: { enabled: false, provider: 'openai', endpoint: 'http://x', model: 'm' } }) === false && sm.canGenerate({ media: { enabled: true, provider: 'openai', endpoint: 'http://x', model: 'm' } }) === true);
+    ok('生图提示词优先用场景描述词', sm.scenePrompt({ scene: { name: '墓园', description: '(教堂后院墓园,黄昏薄雾:1.3), 风化石墓碑' }, location: '墓园' }) === '(教堂后院墓园,黄昏薄雾:1.3), 风化石墓碑');
+    ok('没有场景描述时按地点 + 造型拼提示词', /^卧室，林知夏在这里的日常照片，穿着黑色直发，自然光，生活感$/.test(sm.scenePrompt({ scene: { name: '卧室', description: '' }, location: '卧室', character: { name: '林知夏' }, outfitLabel: '黑色直发' })));
+    const pool = sm.mediaPool({ gallery: [{ id: 'g1', file: '/g1.jpg', label: '墓园照片' }, { id: 'g2', file: '/g2.jpg', trashedAt: '2026' }], wardrobe: [{ id: 'o1', file: '/o1.mp4', kind: 'video', label: '哥特长裙' }, { id: 'o2', file: '/o2.jpg', label: '日常' }], photo: '/photo.jpg' });
+    ok('媒体池：跳过回收站、识别视频、含相册/衣橱/形象照', pool.length === 4 && pool.some(x => x.id === 'g:g1' && x.kind === 'image') && !pool.some(x => x.id === 'g:g2') && pool.some(x => x.id === 'o:o1' && x.kind === 'video') && pool.some(x => x.id === 'p:photo'));
+    ok('生成与相册二选一', sm.pickSource({ canGen: true, hasMedia: true, rand: () => 0.1 }) === 'generate' && sm.pickSource({ canGen: true, hasMedia: true, rand: () => 0.9 }) === 'gallery' && sm.pickSource({ canGen: false, hasMedia: true, rand: () => 0 }) === 'gallery' && sm.pickSource({ canGen: false, hasMedia: false, rand: () => 0 }) === '');
+    const items = [{ id: 'g1', file: '/a.jpg', label: '墓园照片', desc: '' }, { id: 'g3', file: '/b.jpg', label: '咖啡店', desc: '' }];
+    ok('相册挑选优先和地点对得上的、避开上一条', sm.pickMediaItem({ items, location: '墓园', sceneName: '墓园', lastId: '', rand: () => 0 }).id === 'g1' && sm.pickMediaItem({ items, location: '墓园', sceneName: '墓园', lastId: 'g1', rand: () => 0 }).id === 'g3' && sm.pickMediaItem({ items: [], location: '墓园', rand: () => 0 }) === null);
+    const cap = sm.captionFor({ location: '墓园', kind: 'image', rand: () => 0 });
+    ok('文案带上地点、没有未替换占位符', cap.includes('墓园') && !cap.includes('{loc}'), cap);
+    const capV = sm.captionFor({ location: '', kind: 'video', rand: () => 0 });
+    ok('没地点也能给出自然文案', capV.length > 0 && !capV.includes('{loc}'), capV);
+    ok('server 引入 scenemedia 并在换地点时触发', /const scenemedia = require\('\.\/core\/scenemedia'\);/.test(serverSrc) && /if \(locationChanged && nextLocation\) maybeSendSceneMedia\(cur\.location, nextLocation\);/.test(serverSrc));
+    ok('场景发图函数：按场景描述生图或从相册/衣橱挑图片视频', /function maybeSendSceneMedia\(prevLocation, nextLocation\)/.test(serverSrc) && /scenemedia\.shouldSend\(\{ prevLocation: prev, nextLocation: next, config: config\.sceneMedia/.test(serverSrc) && /scenemedia\.scenePrompt\(\{ scene: sc, location: next, character, outfitLabel: currentOutfitLabel\(\) \}\)/.test(serverSrc) && /media\.enqueue\(\{ kind: 'image', prompt, deliver: 'chat', caption: scenemedia\.captionFor\(\{ location: next, kind: 'image' \}\), source: 'scene', scene: next \}\)/.test(serverSrc) && /scenemedia\.pickMediaItem\(\{ items, location: next, sceneName: sc && sc\.name, lastId \}\)/.test(serverSrc));
+    ok('媒体任务带上文案与来源', /caption: String\(opts\.caption \|\| ''\)\.slice\(0, 80\),/.test(read('core/mediakit.js')) && /source: opts\.source === 'scene' \? 'scene' : '',/.test(read('core/mediakit.js')) && /const text = job\.caption \|\| \(job\.kind === 'video' \? '（视频做好了）' : '（画好了）'\);/.test(serverSrc));
+    ok('生图接口可自定义输入并保存（地址/Key/模型/供应商）', /id="cfgMediaEndpoint"/.test(htmlSrc) && /id="cfgMediaKey"/.test(htmlSrc) && /id="cfgMediaModel"/.test(htmlSrc) && /id="cfgMediaProvider"/.test(htmlSrc) && /if \(d\.media\) \{/.test(serverSrc) && /nextM\.provider = nextM\.provider === 'openai' \? 'openai' : 'mock';/.test(serverSrc) && /endpoint: m\.endpoint \|\| ''/.test(serverSrc));
+    ok('设置保存媒体接口与场景发图几率', /\$\('cfgMediaEndpoint'\)\.value = md\.endpoint \|\| '';/.test(appSrc) && /media: \{ enabled: \$\('cfgMediaEnabled'\)\.checked, provider: \$\('cfgMediaProvider'\)\.value, endpoint: \$\('cfgMediaEndpoint'\)\.value\.trim\(\), model: \$\('cfgMediaModel'\)\.value\.trim\(\), videoModel: \$\('cfgMediaVideoModel'\)\.value\.trim\(\) \}/.test(appSrc) && /sceneMedia: \{ enabled: \$\('cfgScenePhoto'\)\.checked, chance: Math\.max\(0, Math\.min\(100, parseInt\(\$\('cfgScenePhotoChance'\)\.value, 10\) \|\| 0\)\) \}/.test(appSrc) && /if \(d\.sceneMedia\) config\.sceneMedia = scenemedia\.normalizeConfig\(Object\.assign\(\{\}, config\.sceneMedia \|\| \{\}, d\.sceneMedia\)\);/.test(serverSrc));
+    ok('留空不覆盖已保存的 Key（大模型 / 生图都能清除）', /else if \(!d\.api\.key\) nextApi\.key = cur\.key \|\| '';/.test(serverSrc) && /else if \(!d\.media\.key\) nextM\.key = curM\.key \|\| '';/.test(serverSrc) && /id="btnClearMediaKey"/.test(htmlSrc) && /id="btnClearLlmKey"/.test(htmlSrc));
+    ok('场景发图失败不弹窗打扰（只有手动画图才提示）', /if \(j\.source !== 'scene'\) alert\('生成失败：'/.test(appSrc));
+    ok('前端资源版本已升级', /v=20261251/.test(htmlSrc));
   }
 
   console.log('\n通过 ' + pass + ' / 失败 ' + fail);

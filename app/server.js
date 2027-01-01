@@ -15,6 +15,7 @@ const authkit = require('./core/authkit');
 const voicekit = require('./core/voicekit');
 const asrkit = require('./core/asrkit');
 const scenekit = require('./core/scenekit');
+const scenemedia = require('./core/scenemedia');
 
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
@@ -78,6 +79,9 @@ function saveJSON(key, val) {
   writeJSONFile(f[key], val);
 }
 
+/* 亲密模式开启门槛：亲密度达到这个值才能开启 */
+const INTIMACY_MIN_AFFECTION = 80;
+
 const DEFAULT_CONFIG = {
   api: {
     endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -91,6 +95,7 @@ const DEFAULT_CONFIG = {
   intimacyMode: false,
   chatAffection: { enabled: true, step: 1, dailyCap: 20 },
   autoOutfit: { enabled: true },
+  sceneMedia: { enabled: true, chance: 35 },
   media: { enabled: true, provider: 'mock', endpoint: '', key: '', model: 'gpt-image-1', videoModel: '', timeoutMs: 120000 },
   tts: { voice: 'zh-CN-XiaoxiaoNeural', rate: '+8%', pitch: '+0Hz' },
   accessPassword: '',
@@ -188,7 +193,7 @@ if (!state.now || typeof state.now !== 'object') state.now = { location: '', act
 if (!Array.isArray(state.statusHistory)) state.statusHistory = [];
 migrateDiary();
 const save = {
-  config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true }, media: config.media || {}, tts: config.tts, enhance: config.enhance || {}, accessPasswordHash: config.accessPasswordHash || '' }),
+  config: () => saveJSON('config', { api: config.api, proactive: config.proactive, maxMemoriesInPrompt: config.maxMemoriesInPrompt, contextCount: config.contextCount, intimacyMode: !!config.intimacyMode, chatAffection: config.chatAffection, autoOutfit: config.autoOutfit || { enabled: true }, sceneMedia: scenemedia.normalizeConfig(config.sceneMedia), media: config.media || {}, tts: config.tts, enhance: config.enhance || {}, accessPasswordHash: config.accessPasswordHash || '' }),
   character: () => saveJSON('character', character),
   chat: () => (activeStory() ? saveJSON('stories', stories) : saveJSON('chat', chat)),
   memory: () => saveJSON('memory', memories),
@@ -340,6 +345,7 @@ function applyStatus(patch) {
   pushStatusHistory();
   save.state();
   broadcast({ type: 'status' });
+  if (locationChanged && nextLocation) maybeSendSceneMedia(cur.location, nextLocation);
   return true;
 }
 function normalizeScene(d) {
@@ -1898,7 +1904,7 @@ function broadcast(obj) {
 /* ---------------- 媒体生成（独立模块，聊天服务只下单和展示结果） ---------------- */
 function mediaPublicConfig() {
   const m = config.media || {};
-  return { enabled: m.enabled !== false, provider: m.provider || 'mock', model: m.model || '', videoModel: m.videoModel || '', hasKey: !!m.key };
+  return { enabled: m.enabled !== false, provider: m.provider || 'mock', model: m.model || '', videoModel: m.videoModel || '', endpoint: m.endpoint || '', timeoutMs: m.timeoutMs || 120000, hasKey: !!m.key };
 }
 const media = mediakit.createMediaKit({
   dataDir: DATA,
@@ -1907,11 +1913,49 @@ const media = mediakit.createMediaKit({
     broadcast({ type: 'media', job });
     if (job.status === 'done' && job.deliver === 'chat' && job.result && job.result.file) {
       const label = String(job.prompt || '').slice(0, 20);
-      if (job.kind === 'video') pushMsg('assistant', '（视频做好了）', { video: job.result.file, videoId: 'media:' + job.id, videoLabel: label, videoSource: 'media' });
-      else pushMsg('assistant', '（画好了）', { image: job.result.file, imageId: 'media:' + job.id, imageLabel: label, imageSource: 'media' });
+      const fromScene = job.source === 'scene';
+      const text = job.caption || (job.kind === 'video' ? '（视频做好了）' : '（画好了）');
+      if (job.kind === 'video') pushMsg('assistant', text, { video: job.result.file, videoId: 'media:' + job.id, videoLabel: label, videoSource: fromScene ? 'scene' : 'media', ...(fromScene ? { sceneName: job.scene || '' } : {}) });
+      else pushMsg('assistant', text, { image: job.result.file, imageId: 'media:' + job.id, imageLabel: label, imageSource: fromScene ? 'scene' : 'media', ...(fromScene ? { sceneName: job.scene || '' } : {}) });
     }
   },
 });
+
+/* ---------------- 场景发图：换到新场景后，有一定几率发照片 / 视频 ---------------- */
+function sceneByName(name) {
+  const n = String(name || '').trim();
+  return n ? (scenes.find(s => s && s.name === n) || null) : null;
+}
+function maybeSendSceneMedia(prevLocation, nextLocation) {
+  try {
+    const prev = String(prevLocation || '').trim();
+    const next = String(nextLocation || '').trim();
+    if (!next || next === prev) return null;
+    if (!scenemedia.shouldSend({ prevLocation: prev, nextLocation: next, config: config.sceneMedia, nowMs: Date.now(), lastAt: state.lastSceneMediaAt })) return null;
+    const sc = sceneByName(next);
+    const lastMediaMsg = [...chat].reverse().find(m => m && m.role === 'assistant' && (m.image || m.video));
+    const lastId = lastMediaMsg ? (lastMediaMsg.imageId || lastMediaMsg.videoId || '') : '';
+    const items = scenemedia.mediaPool({ gallery, wardrobe: look.wardrobe, photo: look.photo });
+    const source = scenemedia.pickSource({ canGen: scenemedia.canGenerate(config), hasMedia: items.length > 0 });
+    if (!source) return null;
+    state.lastSceneMediaAt = new Date().toISOString();
+    save.state();
+    if (source === 'generate') {
+      const prompt = scenemedia.scenePrompt({ scene: sc, location: next, character, outfitLabel: currentOutfitLabel() });
+      return media.enqueue({ kind: 'image', prompt, deliver: 'chat', caption: scenemedia.captionFor({ location: next, kind: 'image' }), source: 'scene', scene: next });
+    }
+    const item = scenemedia.pickMediaItem({ items, location: next, sceneName: sc && sc.name, lastId });
+    if (!item) return null;
+    const caption = scenemedia.captionFor({ location: next, kind: item.kind });
+    const extra = item.kind === 'video'
+      ? { video: item.file, videoId: item.id, videoLabel: item.label, videoSource: 'scene', sceneName: next }
+      : { image: item.file, imageId: item.id, imageLabel: item.label, imageSource: 'scene', sceneName: next };
+    return pushMsg('assistant', caption, extra);
+  } catch (e) {
+    console.warn('[场景发图] 发送失败：' + ((e && e.message) || e));
+    return null;
+  }
+}
 
 /* 从磁盘重新加载全部状态（恢复备份后调用） */
 function reloadAll() {
@@ -2112,9 +2156,11 @@ const server = http.createServer(async (req, res) => {
       model: config.api.model, endpoint: config.api.endpoint,
       contextCount: clamp(parseInt(config.contextCount) || 16, 2, 100),
       intimacyMode: !!config.intimacyMode,
+      intimacyMin: INTIMACY_MIN_AFFECTION,
       chatAffection: config.chatAffection || DEFAULT_CONFIG.chatAffection,
       autoOutfit: config.autoOutfit || { enabled: true },
       media: mediaPublicConfig(),
+      sceneMedia: scenemedia.normalizeConfig(config.sceneMedia),
       schedule: scheduleOf(character),
       scheduleTemplate: GENERIC_SCHEDULE,
       activity: currentActivity(now().getHours(), now().getMinutes()),
@@ -2715,7 +2761,7 @@ const server = http.createServer(async (req, res) => {
       if (d.config.proactive) config.proactive = Object.assign(config.proactive, d.config.proactive);
       if (d.config.tts) config.tts = Object.assign(config.tts, d.config.tts);
       if (d.config.contextCount !== undefined) config.contextCount = clamp(parseInt(d.config.contextCount) || 16, 2, 100);
-      if (d.config.intimacyMode !== undefined) config.intimacyMode = !!d.config.intimacyMode;
+      if (d.config.intimacyMode !== undefined) config.intimacyMode = !!d.config.intimacyMode && state.affection >= INTIMACY_MIN_AFFECTION;
       if (d.config.autoOutfit) config.autoOutfit = { enabled: d.config.autoOutfit.enabled !== false };
       if (d.config.chatAffection) config.chatAffection = Object.assign({ enabled: true, step: 1, dailyCap: 20 }, config.chatAffection || {}, d.config.chatAffection);
     }
@@ -2884,18 +2930,42 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/api/config' && req.method === 'POST') {
     const d = await body(req);
-    if (d.api) config.api = Object.assign(config.api, d.api);
+    if (d.intimacyMode === true && !config.intimacyMode && state.affection < INTIMACY_MIN_AFFECTION) {
+      return json(res, 400, { error: '亲密度达到 ' + INTIMACY_MIN_AFFECTION + ' 才能开启亲密模式（当前 ' + Math.round(state.affection) + '）' });
+    }
+    if (d.api) {
+      const cur = config.api || {};
+      const nextApi = Object.assign({}, cur, d.api);
+      if (d.api.clearKey) nextApi.key = '';
+      else if (!d.api.key) nextApi.key = cur.key || '';
+      delete nextApi.clearKey;
+      config.api = nextApi;
+    }
     if (d.proactive) config.proactive = Object.assign(config.proactive, d.proactive);
     if (d.tts) config.tts = Object.assign(config.tts, d.tts);
     if (d.contextCount !== undefined) config.contextCount = clamp(parseInt(d.contextCount) || 16, 2, 100);
     if (d.intimacyMode !== undefined) config.intimacyMode = !!d.intimacyMode;
     if (d.autoOutfit) config.autoOutfit = { enabled: d.autoOutfit.enabled !== false };
+    if (d.sceneMedia) config.sceneMedia = scenemedia.normalizeConfig(Object.assign({}, config.sceneMedia || {}, d.sceneMedia));
     if (d.chatAffection) {
       const ca = Object.assign({ enabled: true, step: 1, dailyCap: 20 }, config.chatAffection || {}, d.chatAffection);
       config.chatAffection = { enabled: ca.enabled !== false, step: clamp(parseInt(ca.step) || 1, 1, 5), dailyCap: clamp(parseInt(ca.dailyCap) || 0, 0, 100) };
     }
     if (d.enhance) { config.enhance = Object.assign({}, config.enhance || {}, d.enhance); enhAttach(); }
-    if (d.media) config.media = Object.assign({}, DEFAULT_CONFIG.media, config.media || {}, d.media);
+    if (d.media) {
+      const curM = config.media || {};
+      const nextM = Object.assign({}, DEFAULT_CONFIG.media, curM, d.media);
+      if (d.media.clearKey) nextM.key = '';
+      else if (!d.media.key) nextM.key = curM.key || '';
+      delete nextM.clearKey;
+      nextM.enabled = nextM.enabled !== false;
+      nextM.provider = nextM.provider === 'openai' ? 'openai' : 'mock';
+      nextM.endpoint = String(nextM.endpoint || '').trim().slice(0, 300);
+      nextM.model = String(nextM.model || '').trim().slice(0, 80);
+      nextM.videoModel = String(nextM.videoModel || '').trim().slice(0, 80);
+      nextM.timeoutMs = clamp(parseInt(nextM.timeoutMs) || 120000, 5000, 600000);
+      config.media = nextM;
+    }
     if (d.accessPassword !== undefined) {
       const pw = String(d.accessPassword || '').trim().slice(0, 64);
       config.accessPasswordHash = pw ? authkit.hashPassword(pw) : '';

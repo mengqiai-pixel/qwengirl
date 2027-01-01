@@ -1084,7 +1084,7 @@ function connectSSE() {
       refreshState().then(() => { renderStories(); renderStoryBanner(); });
     } else if (d.type === 'media') {
       const j = d.job || {};
-      if (j.status === 'failed') { document.getElementById('pendingMsg')?.remove(); alert('生成失败：' + (j.error || '未知错误')); }
+      if (j.status === 'failed') { document.getElementById('pendingMsg')?.remove(); if (j.source !== 'scene') alert('生成失败：' + (j.error || '未知错误')); }
       else if (j.status === 'cancelled') document.getElementById('pendingMsg')?.remove();
     } else if (d.type === 'reload') {
       location.reload();
@@ -1952,15 +1952,74 @@ $('btnSchedAdd').onclick = () => {
 $('btnSchedTemplate').onclick = () => {
   renderSchedule(S.scheduleTemplate || []);
 };
+/* 设置菜单手风琴：每个 h3 分组变成可折叠的一节，只展开选中的那一节 */
+function initSettingsAccordion() {
+  const dlg = $('dlgSettings');
+  if (!dlg || dlg.dataset.accInit === '1') return;
+  dlg.dataset.accInit = '1';
+  const secs = [];
+  dlg.querySelectorAll('.dlg-grid > .col').forEach(col => {
+    let body = null;
+    for (const el of [...col.children]) {
+      if (el.tagName === 'H3') {
+        const sec = document.createElement('section');
+        sec.className = 'set-sec';
+        body = document.createElement('div');
+        body.className = 'set-sec-body';
+        el.classList.add('set-sec-head');
+        el.setAttribute('role', 'button');
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('aria-expanded', 'false');
+        el.replaceWith(sec);
+        sec.appendChild(el);
+        sec.appendChild(body);
+        secs.push({ sec, head: el, body });
+      } else if (body) {
+        body.appendChild(el);
+      }
+    }
+  });
+  const open = (target) => {
+    secs.forEach(s => {
+      const on = s === target;
+      s.sec.classList.toggle('open', on);
+      s.body.hidden = !on;
+      s.head.setAttribute('aria-expanded', on ? 'true' : 'false');
+    });
+  };
+  secs.forEach(s => {
+    const toggle = () => open(s.sec.classList.contains('open') ? null : s);
+    s.head.onclick = toggle;
+    s.head.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+  });
+  open(secs[0] || null);
+}
+initSettingsAccordion();
 $('btnSettings').onclick = async () => {
   const st = S;
   if (!voiceCatalog.length) await loadVoices();
   $('cfgEndpoint').value = st.endpoint || 'https://dashscope.aliyuncs.com/compatible-mode/v1';
   $('cfgKey').value = '';
+  $('cfgKey').placeholder = st.hasKey ? '已保存（留空不修改）' : 'sk-… 或 智谱的 key';
   $('cfgModel').value = st.model || 'qwen-plus';
   $('cfgContext').value = st.contextCount || 16;
+  const intimacyMin = st.intimacyMin || 80;
+  const affNow = Math.round(st.affection || 0);
   $('cfgIntimacy').checked = !!st.intimacyMode;
+  $('cfgIntimacy').disabled = !st.intimacyMode && affNow < intimacyMin;
+  if ($('intimacyHint')) $('intimacyHint').textContent = `仅对成年角色生效。亲密度达到 ${intimacyMin} 才能开启（当前 ${affNow}/100${st.intimacyMode ? '，已开启' : ''}）。开启后她在亲密对话里会更主动、更直白，平时也会更放松地表达喜欢；关闭则保持克制风格。`;
   $('cfgAutoOutfit').checked = (st.autoOutfit || {}).enabled !== false;
+  const md = st.media || {};
+  $('cfgMediaEnabled').checked = md.enabled !== false;
+  $('cfgMediaProvider').value = md.provider === 'openai' ? 'openai' : 'mock';
+  $('cfgMediaEndpoint').value = md.endpoint || '';
+  $('cfgMediaKey').value = '';
+  $('cfgMediaKey').placeholder = md.hasKey ? '已保存（留空不修改）' : 'sk-… 或你的生图接口 Key';
+  $('cfgMediaModel').value = md.model || '';
+  $('cfgMediaVideoModel').value = md.videoModel || '';
+  const sm = st.sceneMedia || {};
+  $('cfgScenePhoto').checked = sm.enabled !== false;
+  $('cfgScenePhotoChance').value = sm.chance === undefined ? 35 : sm.chance;
   loadAutoBackups();
   const ca = st.chatAffection || {};
   $('cfgChatAff').checked = ca.enabled !== false;
@@ -2041,18 +2100,44 @@ $('cfgSave').onclick = async () => {
     contextCount: Math.max(2, Math.min(100, parseInt($('cfgContext').value) || 16)),
     intimacyMode: $('cfgIntimacy').checked,
     autoOutfit: { enabled: $('cfgAutoOutfit').checked },
+    sceneMedia: { enabled: $('cfgScenePhoto').checked, chance: Math.max(0, Math.min(100, parseInt($('cfgScenePhotoChance').value, 10) || 0)) },
+    media: { enabled: $('cfgMediaEnabled').checked, provider: $('cfgMediaProvider').value, endpoint: $('cfgMediaEndpoint').value.trim(), model: $('cfgMediaModel').value.trim(), videoModel: $('cfgMediaVideoModel').value.trim() },
     chatAffection: { enabled: $('cfgChatAff').checked, step: Math.max(1, Math.min(5, parseInt($('cfgChatAffStep').value) || 1)), dailyCap: Math.max(0, Math.min(100, parseInt($('cfgChatAffCap').value) || 0)) },
   };
   const key = $('cfgKey').value.trim();
   const endpoint = $('cfgEndpoint').value.trim() || 'https://dashscope.aliyuncs.com/compatible-mode/v1';
-  if (key) payload.api = { key, model: $('cfgModel').value.trim() || 'qwen-plus', endpoint };
-  else payload.api = { key: '', model: $('cfgModel').value.trim() || 'qwen-plus', endpoint };
+  payload.api = { model: $('cfgModel').value.trim() || 'qwen-plus', endpoint };
+  if (key) payload.api.key = key;
+  const mediaKey = $('cfgMediaKey').value.trim();
+  if (mediaKey) payload.media.key = mediaKey;
   const newPw = $('cfgAccessPw').value.trim();
   if (newPw) payload.accessPassword = newPw;
+  const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '保存失败'); return; }
   if (newPw) $('cfgAccessPw').value = '';
-  await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   $('dlgSettings').close();
   await refreshState(); renderAll();
+};
+if ($('btnClearLlmKey')) $('btnClearLlmKey').onclick = async () => {
+  if (!confirm('清除已保存的大模型 API Key？')) return;
+  const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api: { clearKey: true } }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '清除失败'); return; }
+  await refreshState();
+  $('cfgKey').value = '';
+  $('cfgKey').placeholder = 'sk-… 或 智谱的 key';
+  alert('已清除 API Key');
+};
+if ($('btnClearMediaKey')) $('btnClearMediaKey').onclick = async () => {
+  if (!confirm('清除已保存的生图接口 Key？')) return;
+  const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media: { clearKey: true } }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || '清除失败'); return; }
+  await refreshState();
+  $('cfgMediaKey').value = '';
+  $('cfgMediaKey').placeholder = 'sk-… 或你的生图接口 Key';
+  alert('已清除生图接口 Key');
 };
 if ($('btnLogout')) $('btnLogout').onclick = async () => {
   if (!confirm('退出登录？当前设备需要重新输入访问密码。')) return;
