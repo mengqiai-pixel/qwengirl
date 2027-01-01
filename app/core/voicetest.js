@@ -170,12 +170,15 @@ function makePipeline(overrides = {}, opts = {}) {
   ok('WebView 语音输入走原生桥（SpeechRecognizer）', /ZhixiaNative/.test(appSrc) && /onNativeVoiceResult/.test(appSrc) && /onNativeVoiceError/.test(appSrc) && /onNativeVoiceStart/.test(appSrc) && /startVoiceInput/.test(appSrc) && /'unavailable'/.test(appSrc));
   ok('原生桥优先于浏览器识别，且无响应时有超时提示', /if \(NATIVE_VOICE\) \{/.test(appSrc) && /语音输入没有响应，请直接用文字输入/.test(appSrc) && /onNativeVoiceStart = \(\) =>/.test(appSrc));
   ok('原生桥握手与旧版 App 诊断提示', /window\.ZhixiaNative\.ping\(\) === 'zhixia-bridge'/.test(appSrc) && /当前 App 版本过旧，请安装新版 APK/.test(appSrc) && /桥接无响应/.test(appSrc) && /浏览器识别无响应/.test(appSrc) && /function renderClientInfo\(/.test(appSrc) && /id="clientInfo"/.test(htmlSrc));
+  ok('原生录音兜底（AudioRecord 桥）与降级链', /RECORD_BRIDGE/.test(appSrc) && /function startNativeRecord\(/.test(appSrc) && /function stopNativeRecord\(/.test(appSrc) && /window\.onNativeRecDone = /.test(appSrc) && /window\.onNativeRecError = /.test(appSrc) && /window\.ZhixiaNative\.startRecord\(\)/.test(appSrc) && /原生录音可用/.test(appSrc));
+  ok('断网发送保护与自动恢复', /function isNetError\(/.test(appSrc) && /function checkRecovered\(/.test(appSrc) && /setInterval\(checkRecovered, 4000\)/.test(appSrc) && /if \(isNetError\(err\)\)/.test(appSrc) && /if \(!input\.value\.trim\(\)\) input\.value = t;/.test(appSrc));
   ok('前端断网提示条与恢复逻辑', /id="offlineBar"/.test(htmlSrc) && /function setOffline\(/.test(appSrc) && /addEventListener\('offline'/.test(appSrc) && /addEventListener\('online'/.test(appSrc) && /网络已断开，恢复后再发送/.test(appSrc));
   const androidDir = path.join(ROOT, '..', 'android');
   const mainPath = path.join(androidDir, 'java', 'com', 'qwengirl', 'zhixia', 'MainActivity.java');
   if (fs.existsSync(mainPath)) {
     const mainSrc = fs.readFileSync(mainPath, 'utf8');
     ok('安卓原生语音桥：JS 接口 + SpeechRecognizer + 权限', /addJavascriptInterface\(new VoiceBridge\(this\), "ZhixiaNative"\)/.test(mainSrc) && /public static final class VoiceBridge/.test(mainSrc) && /public String ping\(\)/.test(mainSrc) && /zhixia-bridge/.test(mainSrc) && /public boolean voiceReady\(\)/.test(mainSrc) && /SpeechRecognizer\.createSpeechRecognizer/.test(mainSrc) && /RECORD_AUDIO/.test(mainSrc) && /onNativeVoiceResult/.test(mainSrc) && /onNativeVoiceError/.test(mainSrc) && /onNativeVoiceStart/.test(mainSrc));
+    ok('安卓原生录音兜底：AudioRecord + base64 回传', /public void startRecord\(\)/.test(mainSrc) && /public void stopRecord\(\)/.test(mainSrc) && /new AudioRecord\(/.test(mainSrc) && /onNativeRecStart/.test(mainSrc) && /onNativeRecDone/.test(mainSrc) && /onNativeRecError/.test(mainSrc) && /Base64\.encodeToString/.test(mainSrc) && /pendingRecordStart/.test(mainSrc));
     ok('安卓离线提示与恢复：离线覆盖层 + 网络回调 + 重试', /buildOfflineView\(\)/.test(mainSrc) && /registerDefaultNetworkCallback/.test(mainSrc) && /showOffline\("网络已断开，恢复后会自动重连"\)/.test(mainSrc) && /retryLoad\(\)/.test(mainSrc));
     ok('安卓清单声明语音识别服务查询', /android\.speech\.RecognitionService/.test(fs.readFileSync(path.join(androidDir, 'AndroidManifest.xml'), 'utf8')));
   }

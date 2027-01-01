@@ -8,6 +8,10 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.util.Base64;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -40,6 +44,7 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 
 public class MainActivity extends Activity {
@@ -50,6 +55,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 1001;
     private static final int REQ_AUDIO = 1002;
     private static final int REQ_SPEECH = 1003;
+    private static final int RECORD_RATE = 16000;
 
     private WebView web;
     private LinearLayout offlineView;
@@ -66,6 +72,11 @@ public class MainActivity extends Activity {
     private int clientRetries = 0;
     private boolean fallbackTried = false;
     private boolean voiceActive = false;
+    private AudioRecord audioRecord;
+    private Thread recordThread;
+    private volatile boolean recording = false;
+    private ByteArrayOutputStream recordBuf;
+    private boolean pendingRecordStart = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,7 +99,7 @@ public class MainActivity extends Activity {
         s.setGeolocationEnabled(false);
         s.setSaveFormData(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.11");
+        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.12");
         web.setBackgroundColor(Color.parseColor("#FAF5EC"));
         web.addJavascriptInterface(new VoiceBridge(this), "ZhixiaNative");
         web.setWebViewClient(new WebViewClient() {
@@ -295,7 +306,8 @@ public class MainActivity extends Activity {
             @Override
             public void onLost(Network network) {
                 runOnUiThread(() -> {
-                    if (loadFailed) showOffline("网络已断开，恢复后会自动重连");
+                    loadFailed = true;
+                    showOffline("网络已断开，恢复后会自动重连");
                 });
             }
         };
@@ -414,7 +426,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "1.11";
+            return "1.12";
         }
 
         @JavascriptInterface
@@ -431,7 +443,95 @@ public class MainActivity extends Activity {
         public void stopVoiceInput() {
             activity.runOnUiThread(activity::stopVoiceInputFromJs);
         }
+
+        @JavascriptInterface
+        public void startRecord() {
+            activity.runOnUiThread(activity::startNativeRecordFromJs);
+        }
+
+        @JavascriptInterface
+        public void stopRecord() {
+            activity.runOnUiThread(activity::stopNativeRecordFromJs);
+        }
     }
+
+    /* 原生录音兜底：AudioRecord 录 16k 单声道 PCM16，结束后 base64 回传网页去走 /api/asr */
+    private void startNativeRecordFromJs() {
+        jsRecStart();
+        if (!UrlPolicy.isTrustedHost(UrlPolicy.hostOf(web.getUrl()), serverHost())) {
+            jsRecError("not-allowed");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingRecordStart = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+            return;
+        }
+        startNativeRecord();
+    }
+
+    private void startNativeRecord() {
+        stopNativeRecord(false);
+        try {
+            int minBuf = AudioRecord.getMinBufferSize(RECORD_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            if (minBuf <= 0) minBuf = 3200;
+            audioRecord = new AudioRecord(MediaRecorder.AudioSource.MIC, RECORD_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minBuf, 3200) * 2);
+            if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                audioRecord.release();
+                audioRecord = null;
+                jsRecError("无法初始化录音");
+                return;
+            }
+            recordBuf = new ByteArrayOutputStream();
+            recording = true;
+            audioRecord.startRecording();
+            final AudioRecord ar = audioRecord;
+            recordThread = new Thread(() -> {
+                byte[] buf = new byte[3200];
+                long start = System.currentTimeMillis();
+                while (recording) {
+                    int n;
+                    try { n = ar.read(buf, 0, buf.length); } catch (Exception e) { break; }
+                    if (n > 0) recordBuf.write(buf, 0, n);
+                    if (System.currentTimeMillis() - start > 20000) break;
+                }
+                runOnUiThread(() -> { if (recording) stopNativeRecordFromJs(); });
+            }, "zhixia-record");
+            recordThread.start();
+        } catch (Exception e) {
+            recording = false;
+            if (audioRecord != null) { try { audioRecord.release(); } catch (Exception ignored) {} audioRecord = null; }
+            jsRecError("录音启动失败：" + e.getClass().getSimpleName());
+        }
+    }
+
+    private void stopNativeRecordFromJs() {
+        if (!recording && audioRecord == null && recordBuf == null) return;
+        stopNativeRecord(true);
+    }
+
+    private void stopNativeRecord(boolean sendResult) {
+        recording = false;
+        AudioRecord ar = audioRecord;
+        audioRecord = null;
+        if (ar != null) {
+            try { if (ar.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) ar.stop(); } catch (Exception ignored) {}
+            try { ar.release(); } catch (Exception ignored) {}
+        }
+        Thread t = recordThread;
+        recordThread = null;
+        if (t != null && t != Thread.currentThread()) { try { t.join(600); } catch (Exception ignored) {} }
+        ByteArrayOutputStream buf = recordBuf;
+        recordBuf = null;
+        if (!sendResult) return;
+        byte[] pcm = buf == null ? new byte[0] : buf.toByteArray();
+        if (pcm.length < 3200) { jsRecError("录音太短"); return; }
+        jsRecDone(Base64.encodeToString(pcm, Base64.NO_WRAP), RECORD_RATE);
+    }
+
+    private void jsRecStart() { evalJs("window.onNativeRecStart && window.onNativeRecStart()"); }
+    private void jsRecDone(String b64, int rate) { evalJs("window.onNativeRecDone && window.onNativeRecDone(" + JSONObject.quote(b64) + "," + rate + ")"); }
+    private void jsRecError(String msg) { evalJs("window.onNativeRecError && window.onNativeRecError(" + JSONObject.quote(msg) + ")"); }
 
     private void startVoiceInputFromJs() {
         voiceActive = true;
@@ -648,6 +748,12 @@ public class MainActivity extends Activity {
                 }
                 return;
             }
+            if (pendingRecordStart) {
+                pendingRecordStart = false;
+                if (granted) startNativeRecord();
+                else jsRecError("not-allowed");
+                return;
+            }
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
@@ -655,7 +761,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (loadFailed && !getServerUrl().isEmpty() && isNetworkAvailable()) {
+        if (getServerUrl().isEmpty()) return;
+        if (!isNetworkAvailable()) {
+            loadFailed = true;
+            showOffline("网络已断开，恢复后会自动重连");
+        } else if (loadFailed) {
             retryCount = 0;
             offlineHint.setText("正在重连…");
             web.loadUrl(getServerUrl());
@@ -665,6 +775,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         voiceActive = false;
+        stopNativeRecord(false);
         if (recognizer != null) {
             try { recognizer.cancel(); } catch (Exception ignored) {}
             destroyRecognizer();
@@ -689,6 +800,7 @@ public class MainActivity extends Activity {
             networkCallback = null;
         }
         destroyRecognizer();
+        stopNativeRecord(false);
         if (web != null) {
             web.loadUrl("about:blank");
             web.destroy();

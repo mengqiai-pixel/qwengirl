@@ -1018,7 +1018,13 @@ $('form').onsubmit = async e => {
     document.getElementById('pendingMsg')?.remove();
     $('photoWrap').classList.remove('thinking'); $('thinkingChip').hidden = true;
     await refreshChat().catch(() => {});
-    alert('发送失败：' + err.message);
+    if (isNetError(err)) {
+      setOffline(true, '网络已断开，恢复后会自动重连…');
+      if (!input.value.trim()) input.value = t;
+      showToast('网络已断开，恢复后再发送');
+    } else {
+      alert('发送失败：' + err.message);
+    }
   }
   btn.disabled = false; btn.textContent = '发送';
 };
@@ -1030,7 +1036,7 @@ $('input').onkeydown = e => {
 function connectSSE() {
   const es = new EventSource('/api/events');
   es.onopen = () => setOffline(false);
-  es.onerror = () => { if (navigator.onLine === false) setOffline(true, '网络已断开，恢复后会自动重连…'); };
+  es.onerror = () => { setOffline(true, navigator.onLine === false ? '网络已断开，恢复后会自动重连…' : '连接中断，正在重连…'); };
   es.onmessage = ev => {
     const d = JSON.parse(ev.data);
     if (d.type === 'message') {
@@ -1089,11 +1095,33 @@ function showToast(text) {
   toastTimer = setTimeout(() => el.classList.remove('on'), 3600);
 }
 /* ---------- 断网提示与恢复 ---------- */
+let offlineTimer = null;
 function setOffline(on, text) {
   const bar = $('offlineBar');
   if (!bar) return;
-  if (on) { bar.textContent = text || '网络已断开，恢复后会自动重连…'; bar.hidden = false; }
-  else bar.hidden = true;
+  if (on) {
+    bar.textContent = text || '网络已断开，恢复后会自动重连…';
+    bar.hidden = false;
+    if (!offlineTimer) offlineTimer = setInterval(checkRecovered, 4000);
+  } else {
+    bar.hidden = true;
+    if (offlineTimer) { clearInterval(offlineTimer); offlineTimer = null; }
+  }
+}
+async function checkRecovered() {
+  try {
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    if (r.ok) {
+      setOffline(false);
+      showToast('网络已恢复');
+      refreshState().catch(() => {});
+      refreshChat().catch(() => {});
+    }
+  } catch {}
+}
+function isNetError(e) {
+  const m = String((e && e.message) || e || '');
+  return (e && e.name === 'TypeError') || /Failed to fetch|NetworkError|Load failed|fetch failed|网络/i.test(m);
 }
 window.addEventListener('offline', () => setOffline(true, '网络已断开，恢复后会自动重连…'));
 window.addEventListener('online', () => {
@@ -1162,7 +1190,8 @@ try {
 } catch { BRIDGE = 'err'; }
 const NATIVE_VOICE = BRIDGE === 'ok';
 const CAN_WEB_ASR = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
-let recog = null, listening = false, nativeActive = false, nativeVoiceBase = '', nativeVoiceTimer = null, webRec = null;
+const RECORD_BRIDGE = BRIDGE === 'ok' && typeof window.ZhixiaNative.startRecord === 'function';
+let recog = null, listening = false, nativeActive = false, nativeVoiceBase = '', nativeVoiceTimer = null, webRec = null, nativeRecording = false, nativeRecBase = '', nativeRecTimer = null;
 const MIC_ERRORS = {
   'not-allowed': '没有麦克风权限：请在浏览器/系统设置里允许麦克风，或直接用文字输入',
   'service-not-allowed': '浏览器不允许语音识别：请直接用文字输入',
@@ -1198,6 +1227,50 @@ function encodePcm16(chunks, inRate, outRate = 16000) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
+function clearNativeRecTimer() { if (nativeRecTimer) { clearTimeout(nativeRecTimer); nativeRecTimer = null; } }
+function startNativeRecord(hint) {
+  if (nativeRecording) return;
+  resetMic();
+  nativeRecording = true;
+  nativeRecBase = $('input').value;
+  listening = true; $('btnMic').classList.add('on'); $('btnMic').textContent = '⏹';
+  if (hint) showToast(hint);
+  clearNativeRecTimer();
+  nativeRecTimer = setTimeout(() => {
+    if (nativeRecording) { nativeRecording = false; clearNativeRecTimer(); resetMic(); showToast('录音没有响应，请直接用文字输入'); }
+  }, 2000);
+  try { window.ZhixiaNative.startRecord(); } catch { nativeRecording = false; resetMic(); showToast('录音启动失败，请直接用文字输入'); }
+}
+function stopNativeRecord() {
+  if (!nativeRecording) return;
+  nativeRecording = false;
+  clearNativeRecTimer();
+  resetMic();
+  showToast('正在识别…');
+  try { window.ZhixiaNative.stopRecord(); } catch { showToast('录音结束失败，请直接用文字输入'); }
+}
+window.onNativeRecStart = () => { if (nativeRecording) clearNativeRecTimer(); };
+window.onNativeRecDone = (b64, rate) => {
+  if (!b64) { showToast('没听清，再说一次，或直接打字'); return; }
+  fetch('/api/asr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pcm: b64, rate: rate || 16000 }) })
+    .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || ('识别失败 ' + r.status)); return j; })
+    .then(j => {
+      const t = String(j.text || '').trim();
+      if (!t) { showToast('没听清，再说一次，或直接打字'); return; }
+      $('input').value = (nativeRecBase ? nativeRecBase + ' ' : '') + t;
+      showToast('识别好了');
+    })
+    .catch(e => { if (isNetError(e)) setOffline(true, '网络已断开，恢复后会自动重连…'); showToast('语音识别失败：' + ((e && e.message) || '网络错误') + '，请直接用文字输入'); });
+};
+window.onNativeRecError = msg => {
+  nativeRecording = false;
+  clearNativeRecTimer();
+  resetMic();
+  const m = String(msg || '');
+  if (m === 'not-allowed') showToast('没有麦克风权限：请在系统设置里允许麦克风，或直接用文字输入');
+  else if (m === '录音太短') showToast('录音太短，请再试一次或直接打字');
+  else showToast('录音失败（' + (m || '未知错误') + '），请直接用文字输入');
+};
 async function startWebAsr(hint) {
   if (webRec) return;
   resetMic();
@@ -1263,9 +1336,9 @@ window.onNativeVoiceError = code => {
   const base = raw.split(':')[0];
   const detail = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : '';
   resetMic();
-  if (VOICE_FALLBACK_CODES.includes(base) && CAN_WEB_ASR) {
-    startWebAsr('系统语音识别不可用，改用录音识别：说完再点一次');
-    return;
+  if (VOICE_FALLBACK_CODES.includes(base)) {
+    if (RECORD_BRIDGE) { startNativeRecord('系统语音识别不可用，改用录音识别：说完再点一次'); return; }
+    if (CAN_WEB_ASR) { startWebAsr('系统语音识别不可用，改用录音识别：说完再点一次'); return; }
   }
   showToast((MIC_ERRORS[base] || '语音识别失败，请直接打字') + (detail ? '（错误码 ' + detail + '）' : ''));
 };
@@ -1274,6 +1347,7 @@ $('btnMic').hidden = false;
 $('btnMic').onclick = () => {
   if (listening) {
     if (webRec) { stopWebAsr(); return; }
+    if (nativeRecording) { stopNativeRecord(); return; }
     if (nativeActive) { try { window.ZhixiaNative.stopVoiceInput(); } catch {} resetMic(); return; }
     if (recog) { try { recog.stop(); } catch {} resetMic(); }
     return;
@@ -1286,7 +1360,8 @@ $('btnMic').onclick = () => {
     nativeVoiceTimer = setTimeout(() => {
       if (listening && nativeActive) {
         resetMic();
-        if (CAN_WEB_ASR) startWebAsr('原生语音没有响应，改用录音识别：说完再点一次');
+        if (RECORD_BRIDGE) startNativeRecord('原生语音没有响应，改用录音识别：说完再点一次');
+        else if (CAN_WEB_ASR) startWebAsr('原生语音没有响应，改用录音识别：说完再点一次');
         else showToast('语音输入没有响应，请直接用文字输入（桥接无响应）');
       }
     }, 1500);
@@ -1298,6 +1373,7 @@ $('btnMic').onclick = () => {
     showToast('当前 App 版本过旧，请安装新版 APK 后再用语音输入');
     return;
   }
+  if (!SR && RECORD_BRIDGE) { startNativeRecord('请说话，说完再点一次'); return; }
   if (SR) {
     try {
       recog = new SR();
@@ -1351,7 +1427,7 @@ function renderClientInfo() {
     let v = '', ready = '';
     try { v = window.ZhixiaNative.version ? window.ZhixiaNative.version() : ''; } catch {}
     try { ready = window.ZhixiaNative.voiceReady && window.ZhixiaNative.voiceReady() ? '系统语音识别可用' : '系统语音识别不可用'; } catch {}
-    el.textContent = '客户端：Android App ' + (v || '?') + ' · 语音桥正常' + (ready ? ' · ' + ready : '') + (CAN_WEB_ASR ? ' · 录音识别可用' : '');
+    el.textContent = '客户端：Android App ' + (v || '?') + ' · 语音桥正常' + (ready ? ' · ' + ready : '') + (RECORD_BRIDGE ? ' · 原生录音可用' : (CAN_WEB_ASR ? ' · 网页录音可用' : ' · 录音不可用'));
   } else if (BRIDGE === 'old') el.textContent = '客户端：Android App 旧版（语音桥不可用，请安装新版 APK）' + (CAN_WEB_ASR ? ' · 录音识别可用' : '');
   else if (BRIDGE === 'err') el.textContent = '客户端：Android App（语音桥异常，请安装新版 APK）' + (CAN_WEB_ASR ? ' · 录音识别可用' : '');
   else el.textContent = '客户端：浏览器（网页版）' + (CAN_WEB_ASR ? ' · 录音识别可用' : '');
