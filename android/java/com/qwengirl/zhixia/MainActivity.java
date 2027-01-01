@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_URL = "";
     private static final int REQ_FILE = 1001;
     private static final int REQ_AUDIO = 1002;
+    private static final int REQ_SPEECH = 1003;
 
     private WebView web;
     private LinearLayout offlineView;
@@ -62,6 +63,9 @@ public class MainActivity extends Activity {
     private ConnectivityManager.NetworkCallback networkCallback;
     private SpeechRecognizer recognizer;
     private boolean pendingVoiceStart = false;
+    private int clientRetries = 0;
+    private boolean fallbackTried = false;
+    private boolean voiceActive = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -84,7 +88,7 @@ public class MainActivity extends Activity {
         s.setGeolocationEnabled(false);
         s.setSaveFormData(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.10");
+        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.11");
         web.setBackgroundColor(Color.parseColor("#FAF5EC"));
         web.addJavascriptInterface(new VoiceBridge(this), "ZhixiaNative");
         web.setWebViewClient(new WebViewClient() {
@@ -410,7 +414,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "1.10";
+            return "1.11";
         }
 
         @JavascriptInterface
@@ -430,8 +434,12 @@ public class MainActivity extends Activity {
     }
 
     private void startVoiceInputFromJs() {
+        voiceActive = true;
+        clientRetries = 0;
+        fallbackTried = false;
         jsVoiceStart();
         if (!UrlPolicy.isTrustedHost(UrlPolicy.hostOf(web.getUrl()), serverHost())) {
+            voiceActive = false;
             jsVoiceError("not-allowed");
             return;
         }
@@ -444,6 +452,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopVoiceInputFromJs() {
+        voiceActive = false;
         if (recognizer != null) {
             try { recognizer.stopListening(); } catch (Exception ignored) {}
         }
@@ -455,7 +464,12 @@ public class MainActivity extends Activity {
             return;
         }
         destroyRecognizer();
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        try {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        } catch (Exception e) {
+            if (!fallbackSystemRecognizer()) jsVoiceError("client:" + e.getClass().getSimpleName());
+            return;
+        }
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle params) {}
             @Override public void onBeginningOfSpeech() {}
@@ -466,37 +480,75 @@ public class MainActivity extends Activity {
 
             @Override
             public void onError(int error) {
-                jsVoiceError(voiceErrorCode(error));
                 destroyRecognizer();
+                if (error == SpeechRecognizer.ERROR_CLIENT && clientRetries < 1) {
+                    // createSpeechRecognizer 是异步绑定的，立刻 startListening 会报 ERROR_CLIENT，稍等再试一次
+                    clientRetries++;
+                    new android.os.Handler(getMainLooper()).postDelayed(() -> { if (voiceActive) startRecognition(); }, 350);
+                    return;
+                }
+                if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_SERVER || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                    if (fallbackSystemRecognizer()) return;
+                }
+                voiceActive = false;
+                jsVoiceError(voiceErrorCode(error) + ":" + error);
             }
 
             @Override
             public void onResults(Bundle results) {
+                destroyRecognizer();
+                if (!voiceActive) return;
+                voiceActive = false;
                 ArrayList<String> list = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 String text = (list != null && !list.isEmpty() && list.get(0) != null) ? list.get(0).trim() : "";
                 if (text.isEmpty()) jsVoiceError("no-speech");
                 else jsVoiceResult(text, true);
-                destroyRecognizer();
             }
 
             @Override
             public void onPartialResults(Bundle partialResults) {
+                if (!voiceActive) return;
                 ArrayList<String> list = partialResults == null ? null : partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 if (list != null && !list.isEmpty() && list.get(0) != null && !list.get(0).trim().isEmpty()) {
                     jsVoiceResult(list.get(0).trim(), false);
                 }
             }
         });
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        final Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        // 等系统识别服务绑定完成再开始，避免立刻 startListening 触发 ERROR_CLIENT
+        new android.os.Handler(getMainLooper()).postDelayed(() -> {
+            if (recognizer == null) return;
+            try {
+                recognizer.startListening(i);
+            } catch (Exception e) {
+                destroyRecognizer();
+                if (!fallbackSystemRecognizer()) jsVoiceError("client:" + e.getClass().getSimpleName());
+            }
+        }, 300);
+    }
+
+    /* 系统 SpeechRecognizer 失败时，改用系统语音输入对话框兜底（结果在 onActivityResult 里取） */
+    private boolean fallbackSystemRecognizer() {
+        if (fallbackTried) return false;
+        fallbackTried = true;
+        voiceActive = true;
+        jsVoiceStart();
         try {
-            recognizer.startListening(i);
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "请说话…");
+            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            startActivityForResult(i, REQ_SPEECH);
+            return true;
         } catch (Exception e) {
-            destroyRecognizer();
-            jsVoiceError("client");
+            voiceActive = false;
+            jsVoiceError("unavailable");
+            return false;
         }
     }
 
@@ -551,6 +603,18 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_SPEECH) {
+            voiceActive = false;
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> list = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                String text = (list != null && !list.isEmpty() && list.get(0) != null) ? list.get(0).trim() : "";
+                if (text.isEmpty()) jsVoiceError("no-speech");
+                else jsVoiceResult(text, true);
+            } else {
+                jsVoiceError("no-speech");
+            }
+            return;
+        }
         if (requestCode == REQ_FILE) {
             if (fileCallback != null) {
                 Uri[] result = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
@@ -600,6 +664,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        voiceActive = false;
         if (recognizer != null) {
             try { recognizer.cancel(); } catch (Exception ignored) {}
             destroyRecognizer();

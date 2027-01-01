@@ -1183,7 +1183,7 @@ window.onNativeVoiceStart = () => {
   clearNativeVoiceTimer();
   nativeVoiceTimer = setTimeout(() => {
     if (listening && nativeActive) { resetMic(); showToast(MIC_ERRORS['timeout']); }
-  }, 15000);
+  }, 60000);
 };
 window.onNativeVoiceResult = (text, isFinal) => {
   if (!listening || !nativeActive) return;
@@ -1194,7 +1194,10 @@ window.onNativeVoiceResult = (text, isFinal) => {
 window.onNativeVoiceError = code => {
   if (!nativeActive) return;
   resetMic();
-  showToast(MIC_ERRORS[code] || '语音识别失败，请直接打字');
+  const raw = String(code || '');
+  const base = raw.split(':')[0];
+  const detail = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : '';
+  showToast((MIC_ERRORS[base] || '语音识别失败，请直接打字') + (detail ? '（错误码 ' + detail + '）' : ''));
 };
 window.onNativeVoiceEnd = () => { if (nativeActive) resetMic(); };
 $('btnMic').hidden = false;
