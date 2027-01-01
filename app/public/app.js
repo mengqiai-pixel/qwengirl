@@ -498,8 +498,21 @@ function renderNow() {
   const sceneChips = (S.scenes || []).map(sc => `<button type="button" class="now-scene-chip${sc.name === (n.location || '') ? ' on' : ''}" data-id="${esc(sc.id)}">${esc(sc.name)}</button>`).join('');
   card.innerHTML = `<div class="now-chips">${bits.length ? bits.join('') : '<span class="hint">还没有记录此刻的状态，点「✎ 更新状态」写一条，或者聊几句让她自己更新。</span>'}</div>
     ${(S.scenes || []).length ? `<div class="now-scenes"><span class="hint">切换场景：</span>${sceneChips}</div>` : ''}
-    <div class="now-foot"><span class="hint">${at ? '更新于 ' + esc(at) : ''}</span><button type="button" id="btnNowEdit" class="small">✎ 更新状态</button></div>`;
+    <div class="now-foot"><span class="hint">${at ? '更新于 ' + esc(at) : ''}</span><button type="button" id="btnNowRoll" class="small" title="按当前场景换一个动作">🎬 换个动作</button><button type="button" id="btnNowEdit" class="small">✎ 更新状态</button></div>`;
   card.querySelectorAll('.now-scene-chip').forEach(b => { b.onclick = () => switchScene(b.dataset.id); });
+  const roll = card.querySelector('#btnNowRoll');
+  if (roll) roll.onclick = async () => {
+    roll.disabled = true;
+    try {
+      const r = await fetch('/api/status/roll', { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { alert(j.error || '换动作失败'); return; }
+      await refreshState();
+      renderNow();
+      if (j.now && j.now.activity) showToast('🎬 ' + j.now.activity);
+    } catch { alert('换动作失败'); }
+    finally { roll.disabled = false; }
+  };
   const cb = $('chkChatBg');
   if (cb) cb.checked = localStorage.getItem('zx.chatbg') !== '0';
   card.querySelector('#btnNowEdit').onclick = () => {
@@ -557,8 +570,11 @@ async function switchScene(id) {
   if (!sc) return;
   const r = await fetch('/api/status/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: sc.name }) });
   if (!r.ok) { alert('切换场景失败'); return; }
+  const j = await r.json().catch(() => ({}));
   await refreshState();
   renderNow(); renderScenes(); applyChatBackground();
+  const act = (j.now && j.now.activity) || '';
+  showToast('已切换到 ' + sc.name + (act ? '：' + act : ''));
 }
 async function scenePost(url, payload) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });

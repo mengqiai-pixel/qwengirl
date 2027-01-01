@@ -14,6 +14,7 @@ const mediakit = require('./core/mediakit');
 const authkit = require('./core/authkit');
 const voicekit = require('./core/voicekit');
 const asrkit = require('./core/asrkit');
+const scenekit = require('./core/scenekit');
 
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
@@ -316,9 +317,19 @@ function autoPickOutfit(force = false) {
 function applyStatus(patch) {
   const cur = state.now || (state.now = { location: '', activity: '', expression: '', note: '', at: '' });
   const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const nextLocation = patch.location !== undefined ? str(patch.location, 40) : (cur.location || '');
+  const locationChanged = nextLocation !== (cur.location || '');
+  const activityGiven = patch.activity !== undefined && str(patch.activity, 60) !== '';
+  let nextActivity = patch.activity !== undefined ? str(patch.activity, 60) : (cur.activity || '');
+  const carriedOver = locationChanged && activityGiven && nextActivity === (cur.activity || '');
+  const mismatch = activityGiven && !!nextLocation && !scenekit.activityFitsScene(nextActivity, nextLocation, scenes);
+  if (nextLocation && (!activityGiven || carriedOver || mismatch)) {
+    // 没给动作 / 换了地点却沿用旧动作 / 动作和场景对不上 → 按当前场景自动配一个
+    nextActivity = scenekit.sceneActivityFor(nextLocation, { hour: charNowParts().hour, exclude: (carriedOver || mismatch) ? nextActivity : '', scenes });
+  }
   const next = {
-    location: patch.location !== undefined ? str(patch.location, 40) : (cur.location || ''),
-    activity: patch.activity !== undefined ? str(patch.activity, 60) : (cur.activity || ''),
+    location: nextLocation,
+    activity: nextActivity,
     expression: patch.expression !== undefined ? str(patch.expression, 20) : (cur.expression || ''),
     note: patch.note !== undefined ? str(patch.note, 120) : (cur.note || ''),
     at: now().toISOString(),
@@ -1142,16 +1153,26 @@ function systemPromptLegacy({ proactiveReason } = {}) {
   if (profileLines.length) p += `\n\n【角色档案】\n${profileLines.join('\n')}`;
   if (character.rules && String(character.rules).trim()) p += `\n\n【相处规则（对方给你定的，优先遵守）】\n${String(character.rules).trim()}`;
   if (character.examples) p += `\n\n【对话示例（学这个语气和节奏，不要照抄内容）】\n${String(character.examples).replace(/\{\{user\}\}/gi, '对方').replace(/\{\{char\}\}/gi, character.nickname || character.name || '她').slice(0, 1600)}`;
-  p += `\n\n【当前状态】\n好感度：${aff}/100（${stage}阶段）。心情：${state.mood}（${emotionLabel()}）。你们认识第${days}天。现在是${daypart}（星期${weekday}）${character.city ? '，你在' + character.city : ''}，你此刻${currentActivity(hour, tp.minute)}。称呼对方时若记忆中有TA的称呼请使用。`;
   const st = activeStory();
-  if (st) p += '\n\n' + storyPromptText();
   const nw = state.now || {};
+  const sched = (!st && !(nw.location || nw.activity)) ? `，你此刻${currentActivity(hour, tp.minute)}` : '';
+  p += `\n\n【当前状态】\n好感度：${aff}/100（${stage}阶段）。心情：${state.mood}（${emotionLabel()}）。你们认识第${days}天。现在是${daypart}（星期${weekday}）${character.city ? '，你在' + character.city : ''}${sched}。称呼对方时若记忆中有TA的称呼请使用。`;
+  if (st) p += '\n\n' + storyPromptText();
   const nowBits = [];
-  if (nw.location) nowBits.push('你此刻在：' + nw.location);
-  if (nw.activity) nowBits.push('你正在：' + nw.activity);
-  if (nw.expression) nowBits.push('你此刻的表情：' + nw.expression);
-  if (nw.note) nowBits.push('此刻的状态备注：' + nw.note);
-  if (nowBits.length) p += '\n【此刻的你】' + nowBits.join('；') + '。';
+  if (!st) {
+    if (nw.location) {
+      const sc = scenes.find(s => s.name === nw.location);
+      nowBits.push('你现在在：' + nw.location + (sc && sc.description ? `（${sc.description}）` : ''));
+    }
+    if (nw.activity) nowBits.push('你正在：' + nw.activity);
+  }
+  if (nowBits.length) {
+    p += '\n【此刻的你】' + nowBits.join('；') + '。你现在说的话、做的动作、提到的环境细节都要和所在场景一致，不要提不在这个场景里的东西，也不要沿用别处的事。';
+    const tips = scenekit.activityCandidates(nw.location || '', { hour, scenes });
+    if (tips.length) p += '\n【这个场景里你会做的事】' + tips.join('、') + '（status.activity 从中选或写同样贴合场景的短句，不超过 15 字）。';
+  }
+  if (nw.expression) p += '\n【你此刻的表情】' + nw.expression + '。';
+  if (nw.note) p += '\n【此刻的状态备注】' + nw.note + '。';
   const outfit = (look.wardrobe || []).find(o => o.id === look.currentOutfit);
   if (st && st.outfit) p += `\n【你在这段故事里的穿着】${st.outfit}。如果对方聊到你的穿着或你想自然带出，可以按这个描述说，不要凭空编造别的衣服。`;
   else if (outfit) p += `\n【你今天的穿着】${outfit.label}：${outfit.desc || '（无描述）'}。如果对方聊到你的穿着或你想自然带出，可以按这个描述说，不要凭空编造别的衣服。`;
@@ -1186,27 +1207,36 @@ function stateLinesForPrompt() {
   const hour = tp.hour;
   const daypart = hour < 6 ? '凌晨' : hour < 12 ? '上午' : hour < 14 ? '中午' : hour < 18 ? '下午' : hour < 23 ? '晚上' : '深夜';
   const nick = character.nickname || character.name;
+  const st = activeStory();
+  const nw = state.now || {};
   const lines = [
     `好感度：${aff}/100（${affectionStage(aff)}阶段）`,
     `心情：${state.mood}（${emotionLabel()}）`,
     `你们认识第${daysTogether()}天，现在是${daypart}（星期${weekday}）` + (character.city ? `，你在${character.city}` : ''),
-    `你此刻${currentActivity(hour, tp.minute)}`,
   ];
+  if (st) {
+    // 故事支线的地点/时间/穿着由 storyPromptText 提供，不再叠加主线状态里的地点
+  } else if (nw.location || nw.activity) {
+    const sc = nw.location ? scenes.find(s => s.name === nw.location) : null;
+    if (nw.location) lines.push(`你现在在：${nw.location}` + (sc && sc.description ? `（${sc.description}）` : ''));
+    if (nw.activity) lines.push(`你正在：${nw.activity}`);
+    lines.push('你现在说的话、做的动作、提到的环境细节都要和所在场景一致；不要提不在这个场景里的东西，也不要沿用别处的事');
+    const tips = scenekit.activityCandidates(nw.location || '', { hour, scenes });
+    if (tips.length) lines.push('这个场景里你会做的事：' + tips.join('、') + '（status.activity 从中选或写同样贴合场景的短句，不超过 15 字）');
+  } else {
+    lines.push(`你此刻${currentActivity(hour, tp.minute)}`);
+  }
   if (aff < 25) lines.push('这一档说话要自然友好，不要过度亲昵，别急着用昵称');
   else if (aff < 45) lines.push(`这一档可以开玩笑、互相打趣，可以自称「${nick}」或让对方这么叫你`);
   else if (aff < 65) lines.push('这一档很亲近，语气可以带一点撒娇和关心，偶尔主动提起之前聊过的事');
   else if (aff < 85) lines.push('这一档是恋人，语气亲昵自然，可以撒点小娇、表达想念');
   else lines.push('这一档是热恋，像热恋情侣一样说话，但保持你的性格（有主见、用细节说话）');
-  const st = activeStory();
   if (st && st.outfit) {
     lines.push(`你在这段故事里的穿着：${st.outfit}。聊到穿着时按这个说，不要凭空编别的衣服`);
   } else {
     const outfit = (look.wardrobe || []).find(o => o.id === look.currentOutfit);
     if (outfit) lines.push(`你今天的穿着：${outfit.label}——${outfit.desc || '（无描述）'}。聊到穿着时按这个说，不要凭空编别的衣服`);
   }
-  const nw = state.now || {};
-  if (nw.location) lines.push(`你此刻在：${nw.location}`);
-  if (nw.activity) lines.push(`你正在：${nw.activity}`);
   if (nw.expression) lines.push(`你此刻的表情：${nw.expression}`);
   if (nw.note) lines.push(`此刻的状态备注：${nw.note}`);
   const openFollowups = (state.followups || []).filter(f => !f.done && !f.asked && f.kind !== 'important');
@@ -2462,6 +2492,16 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/status/set' && req.method === 'POST') {
     const d = await body(req);
     applyStatus({ location: d.location, activity: d.activity, expression: d.expression, note: d.note });
+    return json(res, 200, { now: state.now, statusHistory: state.statusHistory.slice(-40) });
+  }
+  if (p === '/api/status/roll' && req.method === 'POST') {
+    const cur = state.now || {};
+    const tp = charNowParts();
+    const loc = cur.location || '';
+    const next = loc
+      ? scenekit.sceneActivityFor(loc, { hour: tp.hour, exclude: cur.activity || '', scenes })
+      : currentActivity(tp.hour, tp.minute);
+    if (next) applyStatus({ activity: next });
     return json(res, 200, { now: state.now, statusHistory: state.statusHistory.slice(-40) });
   }
   if (p === '/api/diary' && req.method === 'GET') return json(res, 200, diary);

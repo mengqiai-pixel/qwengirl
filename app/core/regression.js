@@ -231,6 +231,32 @@ function block(src, startRe, endRe) {
   has('前端保存 autoOutfit 开关', /autoOutfit: \{ enabled: \$\('cfgAutoOutfit'\)\.checked \},/, appSrc);
   has('前端随机换装按钮调用接口', /\$\('btnRandomOutfit'\)\.onclick = async \(\) => \{[\s\S]{0,120}\/api\/wardrobe\/random/, appSrc);
 
+  console.log('\n[22] 场景 ↔ 动作：状态足迹里的动作跟着场景走');
+  {
+    const sk = require('./scenekit');
+    ok('daypartKey 按时段分段', sk.daypartKey(8) === 'morning' && sk.daypartKey(12) === 'noon' && sk.daypartKey(16) === 'afternoon' && sk.daypartKey(20) === 'evening' && sk.daypartKey(2) === 'night');
+    const bed = sk.sceneActivityFor('卧室', { hour: 8 });
+    ok('卧室早上给出卧室里会做的事', /刚睡醒|床铺|换衣服/.test(bed), bed);
+    const cafe = sk.sceneActivityFor('咖啡店', { hour: 10 });
+    ok('咖啡店给出咖啡店里的动作', /吧台|咖啡|杯子|豆子/.test(cafe), cafe);
+    const cem = sk.sceneActivityFor('墓园', { hour: 15 });
+    ok('墓园给出墓园里的动作', /墓园|碑|花/.test(cem), cem);
+    const off = sk.sceneActivityFor('办公室', { hour: 15 });
+    ok('办公室给出办公动作', /工位|开会|文件|资料/.test(off), off);
+    ok('未知场景按分类兜底', sk.sceneActivityFor('小花园', { hour: 15, scenes: [{ name: '小花园', category: 'home' }] }).length > 0);
+    ok('动作与场景不符会被识别：墓园里换灯泡', sk.activityFitsScene('换灯泡点香，布置新房间', '墓园', []) === false);
+    ok('动作与场景不符会被识别：卧室里做咖啡', sk.activityFitsScene('在吧台做咖啡', '卧室', []) === false);
+    ok('动作与场景相符：卧室整理床铺 / 咖啡店吧台', sk.activityFitsScene('在整理床铺', '卧室', []) === true && sk.activityFitsScene('在吧台做咖啡', '咖啡店', []) === true);
+    ok('换动作会避开当前动作', sk.sceneActivityFor('卧室', { hour: 8, exclude: '在整理床铺' }) !== '在整理床铺');
+    ok('applyStatus 在地点变化/沿用旧动作/动作不符时按场景自动配动作', /const carriedOver = locationChanged && activityGiven && nextActivity === \(cur\.activity \|\| ''\);/.test(serverSrc) && /const mismatch = activityGiven && !!nextLocation && !scenekit\.activityFitsScene\(nextActivity, nextLocation, scenes\);/.test(serverSrc) && /if \(nextLocation && \(!activityGiven \|\| carriedOver \|\| mismatch\)\) \{/.test(serverSrc) && /nextActivity = scenekit\.sceneActivityFor\(nextLocation/.test(serverSrc));
+    ok('/api/status/roll 按当前场景换动作', /p === '\/api\/status\/roll' && req\.method === 'POST'/.test(serverSrc) && /scenekit\.sceneActivityFor(loc, { hour: tp\.hour, exclude: cur\.activity || '', scenes })/.test(serverSrc));
+    ok('提示词带上当前场景描述与场景动作示例', /你现在在：\$\{nw\.location\}/.test(serverSrc) && /这个场景里你会做的事：' \+ tips\.join\('、'\)/.test(serverSrc) && /都要和所在场景一致/.test(serverSrc));
+    ok('有「此刻状态」时不再叠加日程活动（避免地点和动作打架）', /const sched = \(!st && !\(nw\.location \|\| nw\.activity\)\) \?/.test(serverSrc) && /故事支线的地点\/时间\/穿着由 storyPromptText 提供/.test(serverSrc));
+    ok('输出契约要求 status.activity 跟着地点换、简短日常', /换了地点，activity 也要换成新地点里会做的事，不要沿用上一个地点的动作/.test(read('core/promptkit.js')) && /不超过 15 字/.test(read('core/promptkit.js')));
+    ok('前端「此刻的她」有换个动作按钮并调用 /api/status/roll', /id="btnNowRoll"/.test(appSrc) && /\/api\/status\/roll/.test(appSrc));
+    ok('前端切换场景后提示新动作', /已切换到 ' \+ sc\.name/.test(appSrc) && /showToast\('已切换到 '/.test(appSrc));
+  }
+
   console.log('\n通过 ' + pass + ' / 失败 ' + fail);
   if (fail) console.log('失败项：\n  - ' + failed.join('\n  - '));
   process.exit(fail ? 1 : 0);

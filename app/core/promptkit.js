@@ -13,8 +13,8 @@
  *   7 输出契约 + 表情包
  *   8 主动消息原因（仅主动发起时）
  *
- * 预算：system 总字数超过 budget 时，按「世界书 → 记忆 → 笔记 → 卡片」顺序收缩，
- * 人设与输出契约永不裁。
+ * 预算：system 总字数超过 budget 时，按「世界书 → 笔记 → 记忆 → 卡片」优先级从低到高收缩
+ * （每块保留底线字数，预算极小才整块舍弃），人设与输出契约永不裁。
  */
 
 const CONTRACT = `【输出格式】
@@ -23,6 +23,7 @@ const CONTRACT = `【输出格式】
 {"affection_delta": 整数, "mood": "2-4个字的心情词", "sticker": "表情包id或null", "image": "图片id或null", "status": {"location":"地点","activity":"在做什么","expression":"表情"} 或 null}
 - affection_delta 取 -2 到 3：真诚关心/被说到心里 +1~2，明显冒犯 -1~2，普通聊天 0。
 - status 只在场景/活动/表情发生变化时填（比如换了地方、开始做别的事、表情明显变化），没变化就填 null；location 尽量用下面「可用的地点」里的名字。
+- status 必须和场景对得上：换了地点，activity 也要换成新地点里会做的事，不要沿用上一个地点的动作；activity 写一句简短的日常动作（不超过 15 字），用「在…」「刚…」「坐在…」开头，比如「在擦杯子」「刚睡醒，还赖在床上」「窝在沙发上看剧」，不要写离奇或宏大的事。
 - 末尾不要写 shy、love、hug、happy 这类英文单词标签，那不属于约定格式；表情包只填上一行 JSON 里的 sticker 字段。
 - 这一行 JSON 只是给你记状态用的，绝不能出现在台词里，也不要向对方解释它。`;
 
@@ -80,16 +81,27 @@ function build(opts = {}) {
   }
 
   // 预算收缩：只动低优先级块，人设/契约/主动消息不动
+  // 先按优先级从低到高把超出的字数削掉，但每块保留底线字数（不整块删），
+  // 保证预算紧时块清单仍完整可诊断；预算极小放不下时才从最低优先级整块舍弃。
+  const MIN_KEEP = 60;
   let total = joinBlocks(blocks).length;
   if (total > budget) {
-    const shrinkable = blocks.filter(b => b.priority <= 40).sort((a, b) => a.priority - b.priority);
+    const shrinkable = blocks.filter(b => b.priority <= 40 && b.text).sort((a, b) => a.priority - b.priority);
     for (const b of shrinkable) {
       if (total <= budget) break;
       const over = total - budget;
-      const keep = Math.max(0, b.text.length - over - 40);
-      if (keep < 60) { b.text = ''; }
-      else { b.text = b.text.slice(0, keep) + '…'; }
+      const floor = Math.min(b.text.length, MIN_KEEP);
+      const keep = Math.max(floor, b.text.length - over - 40);
+      if (keep >= b.text.length) continue;
+      b.text = b.text.slice(0, keep) + '…';
       total = joinBlocks(blocks).length;
+    }
+    if (total > budget) {
+      for (const b of shrinkable) {
+        if (total <= budget) break;
+        b.text = '';
+        total = joinBlocks(blocks).length;
+      }
     }
   }
 
