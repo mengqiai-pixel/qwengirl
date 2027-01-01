@@ -88,9 +88,10 @@ function renderAll() {
   applyChatBackground();
   $('btnTts').classList.toggle('on', ttsAuto);
   $('btnTts').innerHTML = (ttsAuto ? '🔊' : '🔇') + '<span class="lbl"> 语音</span>';
+  $('btnTts').setAttribute('aria-pressed', ttsAuto ? 'true' : 'false');
 }
 function renderBrand() {
-  $('brandAvatar').innerHTML = S.look.avatar ? `<img src="${S.look.avatar}">` : '';
+  $('brandAvatar').innerHTML = S.look.avatar ? `<img src="${S.look.avatar}" alt="">` : '';
 }
 let lastAffection = null;
 function showAffDelta(n) {
@@ -240,7 +241,9 @@ function renderWardrobe() {
     const media = vid
       ? `<video src="${o.file}" muted loop autoplay playsinline preload="metadata"></video><span class="vbadge">▶</span>`
       : `<img src="${o.file}" alt="${esc(o.label)}">`;
-    d.innerHTML = `${media}<div class="olabel">${esc(o.label)}</div><button class="orep" title="更换这套造型的图片/视频">⇄</button><button class="oedit" title="编辑名字和说明">✎</button><button class="odel" title="从衣橱移除">✕</button>`;
+    d.innerHTML = `<div class="outfit-media" role="button" tabindex="0" aria-label="穿上「${esc(o.label)}」">${media}<div class="olabel">${esc(o.label)}</div></div><div class="outfit-ops"><button type="button" class="orep" aria-label="更换「${esc(o.label)}」的图片或视频" title="更换这套造型的图片/视频">⇄</button><button type="button" class="oedit" aria-label="编辑「${esc(o.label)}」的名字和说明" title="编辑名字和说明">✎</button><button type="button" class="odel" aria-label="把「${esc(o.label)}」从衣橱移除" title="从衣橱移除">✕</button></div>`;
+    const mediaEl = d.querySelector('.outfit-media');
+    if (mediaEl) mediaEl.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (o.id !== S.look.currentOutfit) wearOutfit(o.id); } };
     d.onclick = async e => {
       if (wbSuppressClick) return;
       if (e.target.classList.contains('odel') || e.target.classList.contains('orep') || e.target.classList.contains('oedit')) return;
@@ -272,7 +275,11 @@ function renderWardrobe() {
   const add = document.createElement('div');
   add.className = 'outfit add';
   add.innerHTML = '<div><span>＋</span>新衣服</div>';
+  add.setAttribute('role', 'button');
+  add.setAttribute('tabindex', '0');
+  add.setAttribute('aria-label', '上传新衣服');
   add.onclick = () => $('outfitFile').click();
+  add.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('outfitFile').click(); } };
   box.appendChild(add);
 }
 async function wearOutfit(id) {
@@ -368,19 +375,24 @@ function renderGallery() {
     if (g.favorite) badges.push('<span class="g-badge fav">♥</span>');
     if (g.cover) badges.push('<span class="g-badge cover">封面</span>');
     const ops = gallerySelectMode ? '' : (inTrash
-      ? '<button type="button" class="g-edit" title="编辑">✎</button><button type="button" class="g-restore" title="恢复">↩</button><button type="button" class="g-purge" title="彻底删除">✕</button>'
-      : `<button type="button" class="g-edit" title="编辑">✎</button><button type="button" class="g-fav" title="收藏">${g.favorite ? '♥' : '♡'}</button><button type="button" class="g-cover" title="设为封面">🖼</button><button type="button" class="g-del" title="移到回收站">✕</button>`);
-    d.innerHTML = `<img src="${g.file}" alt="${esc(g.label || '照片')}" loading="lazy">
-      ${gallerySelectMode ? `<span class="g-check">${gallerySelected.has(g.id) ? '✓' : ''}</span>` : ''}
+      ? '<button type="button" class="g-edit" title="编辑" aria-label="编辑这张照片">✎</button><button type="button" class="g-restore" title="恢复" aria-label="恢复这张照片">↩</button><button type="button" class="g-purge" title="彻底删除" aria-label="彻底删除这张照片">✕</button>'
+      : `<button type="button" class="g-edit" title="编辑" aria-label="编辑这张照片">✎</button><button type="button" class="g-fav" title="收藏" aria-label="${g.favorite ? '取消收藏' : '收藏'}这张照片" aria-pressed="${g.favorite ? 'true' : 'false'}">${g.favorite ? '♥' : '♡'}</button><button type="button" class="g-cover" title="设为封面" aria-label="设为封面">🖼</button><button type="button" class="g-del" title="移到回收站" aria-label="移到回收站">✕</button>`);
+    d.innerHTML = `<div class="gallery-media"><img src="${g.file}" alt="${esc(g.label || '照片')}" loading="lazy" role="button" tabindex="0" aria-label="查看大图：${esc(g.label || '照片')}">
+      ${gallerySelectMode ? `<span class="g-check" role="checkbox" tabindex="0" aria-checked="${gallerySelected.has(g.id) ? 'true' : 'false'}" aria-label="选择这张照片">${gallerySelected.has(g.id) ? '✓' : ''}</span>` : ''}
       <div class="g-badges">${badges.join('')}</div>
-      <div class="g-label">${esc(g.label || '照片')}<span class="g-cat">${esc(GALLERY_CATS[galleryCatOf(g)] || '日常')}</span></div>
-      ${ops}`;
-    d.querySelector('img').onclick = () => {
+      <div class="g-label">${esc(g.label || '照片')}<span class="g-cat">${esc(GALLERY_CATS[galleryCatOf(g)] || '日常')}</span></div></div>
+      ${ops ? `<div class="gallery-ops">${ops}</div>` : ''}`;
+    const imgEl = d.querySelector('img');
+    imgEl.onclick = () => {
       if (gallerySelectMode) { toggleGallerySel(g.id); return; }
       openImageViewer(g.file, g.label);
     };
+    imgEl.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); imgEl.click(); } };
     const chk = d.querySelector('.g-check');
-    if (chk) chk.onclick = e => { e.stopPropagation(); toggleGallerySel(g.id); };
+    if (chk) {
+      chk.onclick = e => { e.stopPropagation(); toggleGallerySel(g.id); };
+      chk.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGallerySel(g.id); } };
+    }
     const edit = d.querySelector('.g-edit');
     if (edit) edit.onclick = e => { e.stopPropagation(); openGalleryEdit(g); };
     const fav = d.querySelector('.g-fav');
@@ -495,7 +507,7 @@ function renderNow() {
   if (outfit) bits.push(`<span class="now-chip">👗 ${esc(outfit)}</span>`);
   if (n.note) bits.push(`<span class="now-chip">📝 ${esc(n.note)}</span>`);
   const at = n.at ? new Date(n.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
-  const sceneChips = (S.scenes || []).map(sc => `<button type="button" class="now-scene-chip${sc.name === (n.location || '') ? ' on' : ''}" data-id="${esc(sc.id)}">${esc(sc.name)}</button>`).join('');
+  const sceneChips = (S.scenes || []).map(sc => `<button type="button" class="now-scene-chip${sc.name === (n.location || '') ? ' on' : ''}" data-id="${esc(sc.id)}"${sc.name === (n.location || '') ? ' aria-current="true"' : ''}>${esc(sc.name)}</button>`).join('');
   card.innerHTML = `<div class="now-chips">${bits.length ? bits.join('') : '<span class="hint">还没有记录此刻的状态，点「✎ 更新状态」写一条，或者聊几句让她自己更新。</span>'}</div>
     ${(S.scenes || []).length ? `<div class="now-scenes"><span class="hint">切换场景：</span>${sceneChips}</div>` : ''}
     <div class="now-foot"><span class="hint">${at ? '更新于 ' + esc(at) : ''}</span><button type="button" id="btnNowRoll" class="small" title="按当前场景换一个动作">🎬 换个动作</button><button type="button" id="btnNowEdit" class="small">✎ 更新状态</button></div>`;
@@ -546,15 +558,19 @@ function renderScenes() {
     const d = document.createElement('div');
     const isCur = (S.now && S.now.location || '') === sc.name;
     d.className = 'scene-card' + (isCur ? ' cur' : '');
-    d.innerHTML = `${sc.image ? `<img src="${sc.image}" alt="${esc(sc.name)}" loading="lazy">` : '<div class="scene-noimg">🏞</div>'}
+    d.innerHTML = `${sc.image ? `<img src="${sc.image}" alt="${esc(sc.name)}" loading="lazy" role="button" tabindex="0" aria-label="查看场景图：${esc(sc.name)}">` : '<div class="scene-noimg" aria-hidden="true">🏞</div>'}
       <div class="scene-main">
-        <div class="scene-head"><b>${esc(sc.name)}</b><span class="sc-badge">${esc(SCENE_CATS[sc.category] || '外出')}</span>${isCur ? '<span class="scene-cur">当前所在</span>' : ''}<button type="button" class="scene-fav" title="收藏置顶">${sc.favorite ? '★' : '☆'}</button></div>
+        <div class="scene-head"><b>${esc(sc.name)}</b><span class="sc-badge">${esc(SCENE_CATS[sc.category] || '外出')}</span>${isCur ? '<span class="scene-cur">当前所在</span>' : ''}<button type="button" class="scene-fav" title="收藏置顶" aria-label="收藏场景「${esc(sc.name)}」" aria-pressed="${sc.favorite ? 'true' : 'false'}">${sc.favorite ? '★' : '☆'}</button></div>
         ${sc.description ? `<div class="scene-desc">${esc(sc.description)}</div>` : ''}
         <div class="scene-ops">${isCur ? '' : '<button type="button" class="scene-go">切到这里</button>'}<button type="button" class="scene-edit">编辑</button><button type="button" class="scene-del">删除</button></div>
       </div>`;
     const go = d.querySelector('.scene-go');
     if (go) go.onclick = () => switchScene(sc.id);
-    if (sc.image) d.querySelector('img').onclick = () => openImageViewer(sc.image, sc.name);
+    if (sc.image) {
+      const im = d.querySelector('img');
+      im.onclick = () => openImageViewer(sc.image, sc.name);
+      im.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openImageViewer(sc.image, sc.name); } };
+    }
     d.querySelector('.scene-fav').onclick = () => scenePost('/api/scenes/favorite', { id: sc.id });
     d.querySelector('.scene-edit').onclick = () => openSceneForm(sc);
     const del = d.querySelector('.scene-del');
@@ -714,7 +730,7 @@ function renderStories() {
     const meta = [s.scene && '📍 ' + s.scene, s.time && '🕒 ' + s.time, s.outfit && '👗 ' + s.outfit, s.mood && '🎭 ' + s.mood].filter(Boolean).join(' · ');
     const launchInfo = s.launchCount ? `开过 ${s.launchCount} 次${s.lastLaunchAt ? ' · 上次 ' + new Date(s.lastLaunchAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : ''}${s.messageCount ? ' · ' + s.messageCount + ' 条对话' : ''}` : '';
     d.innerHTML = `
-      <div class="sc-head"><span class="sc-title">${esc(s.title || '未命名')}</span><span class="sc-badge ${status}">${STORY_STATUS_LABEL[status] || status}</span><button type="button" class="sc-fav" title="收藏置顶">${s.favorite ? '★' : '☆'}</button></div>
+      <div class="sc-head"><span class="sc-title">${esc(s.title || '未命名')}</span><span class="sc-badge ${status}">${STORY_STATUS_LABEL[status] || status}</span><button type="button" class="sc-fav" title="收藏置顶" aria-label="收藏支线「${esc(s.title || '未命名')}」" aria-pressed="${s.favorite ? 'true' : 'false'}">${s.favorite ? '★' : '☆'}</button></div>
       ${meta ? `<div class="sc-meta">${esc(meta)}</div>` : ''}
       ${s.setting ? `<div class="sc-setting">${esc(s.setting)}</div>` : ''}
       ${s.opening ? `<div class="sc-opening">${esc(s.opening)}</div>` : ''}
@@ -842,7 +858,10 @@ function openImageViewer(src, label) {
     v = document.createElement('div');
     v.id = 'imgViewer';
     v.className = 'img-viewer';
-    v.innerHTML = '<div class="iv-stage"><img alt="" draggable="false"></div><div class="iv-bar"><button type="button" class="iv-btn iv-out" title="缩小">－</button><span class="iv-zoom">100%</span><button type="button" class="iv-btn iv-in" title="放大">＋</button><button type="button" class="iv-btn iv-reset" title="还原">1:1</button></div><button type="button" class="iv-close" title="关闭">✕</button>';
+    v.setAttribute('role', 'dialog');
+    v.setAttribute('aria-modal', 'true');
+    v.setAttribute('aria-label', '查看图片');
+    v.innerHTML = '<div class="iv-stage"><img alt="" draggable="false"></div><div class="iv-bar"><button type="button" class="iv-btn iv-out" title="缩小" aria-label="缩小">－</button><span class="iv-zoom" aria-hidden="true">100%</span><button type="button" class="iv-btn iv-in" title="放大" aria-label="放大">＋</button><button type="button" class="iv-btn iv-reset" title="还原" aria-label="还原到原始大小">1:1</button></div><button type="button" class="iv-close" title="关闭" aria-label="关闭大图">✕</button>';
     document.body.appendChild(v);
     const img = v.querySelector('img');
     const zoomLabel = v.querySelector('.iv-zoom');
@@ -904,17 +923,17 @@ function renderMsg(m, suppressTts) {
   if (log.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`)) return; // 去重
   const av = document.createElement('div');
   av.className = 'av';
-  av.innerHTML = m.role === 'user' ? '你' : (S.look.avatar ? `<img src="${S.look.avatar}">` : esc((S.character.nickname || S.character.name || '她').slice(0, 1)));
+  av.innerHTML = m.role === 'user' ? '你' : (S.look.avatar ? `<img src="${S.look.avatar}" alt="">` : esc((S.character.nickname || S.character.name || '她').slice(0, 1)));
   const b = document.createElement('div');
   const tag = m.type === 'proactive' ? ' · 主动消息' : m.type === 'gift' ? ' · 收下礼物' + (m.toneLabel ? ' · ' + m.toneLabel : '') : '';
   const isStickerOnly = m.type === 'sticker' && m.sticker;
   const hasImg = !!m.image;
   const hasVid = !!m.video;
-  const imgHtml = hasImg ? `<img class="msg-img" src="${m.image}" alt="${esc(m.imageLabel || '照片')}" loading="lazy" title="点击查看大图">` : (hasVid ? `<video class="msg-img" src="${m.video}" controls playsinline muted loop preload="metadata" title="${esc(m.videoLabel || '视频')}"></video>` : '');
+  const imgHtml = hasImg ? `<img class="msg-img" src="${m.image}" alt="${esc(m.imageLabel || '照片')}" loading="lazy" title="点击查看大图">` : (hasVid ? `<video class="msg-img" src="${m.video}" controls playsinline muted loop preload="metadata" title="${esc(m.videoLabel || '视频')}" aria-label="${esc(m.videoLabel || '视频')}"></video>` : '');
   const bubbleHtml = m.sticker
     ? `<div class="bubble${isStickerOnly ? ' has-sticker' : ''}">${isStickerOnly ? '' : esc(m.text)}${m.sticker ? `<img class="sticker-img" src="${m.sticker}" alt="表情包">` : ''}${imgHtml}</div>`
     : `<div class="bubble${hasImg || hasVid ? ' has-img' : ''}">${esc(m.text)}${imgHtml}</div>`;
-  const ops = `<div class="msg-ops">${m.role !== 'user' && m.text && !isStickerOnly ? '<button class="speak">▶ 读</button>' : ''}${m.role !== 'user' ? '<button class="mop regen" title="换一条回复（重新生成）">🔄 重新生成</button>' : ''}<button class="mop edit" title="编辑这条消息">✎</button><button class="mop del" title="删除这条消息">🗑</button></div>`;
+  const ops = `<div class="msg-ops">${m.role !== 'user' && m.text && !isStickerOnly ? '<button type="button" class="speak" aria-label="朗读这条消息">▶ 读</button>' : ''}${m.role !== 'user' ? '<button type="button" class="mop regen" title="换一条回复（重新生成）" aria-label="重新生成这条回复">🔄 重新生成</button>' : ''}<button type="button" class="mop edit" title="编辑这条消息" aria-label="编辑这条消息">✎</button><button type="button" class="mop del" title="删除这条消息" aria-label="删除这条消息">🗑</button></div>`;
   b.innerHTML = `<div class="who">${m.role === 'user' ? '你' : esc(S.character.nickname || S.character.name || '她')} · ${esc(m.at)}${tag}</div>${bubbleHtml}${ops}`;
   const imgEl = b.querySelector('img.msg-img');
   if (imgEl) imgEl.onclick = () => openImageViewer(m.image, m.imageLabel || '照片');
@@ -1104,7 +1123,7 @@ function stopSpeaking() {
 let toastTimer = null;
 function showToast(text) {
   let el = document.getElementById('toast');
-  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; document.body.appendChild(el); }
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite'); el.setAttribute('aria-atomic', 'true'); document.body.appendChild(el); }
   el.textContent = text;
   el.classList.add('on');
   clearTimeout(toastTimer);
@@ -1488,7 +1507,7 @@ function renderMems() {
         <div class="txt">${esc(m.text)}</div>
         <div class="ops">
           <button data-a="pin" title="置顶的记忆不会淡化，且优先进入她的上下文">${m.pinned ? '取消置顶' : '置顶'}</button>
-          <button data-a="w" title="重要度（点一下升一星，5 星后回到 1 星）">${stars(w)}</button>
+          <button type="button" data-a="w" title="重要度（点一下升一星，5 星后回到 1 星）" aria-label="重要度 ${w} 星，点一下升一星">${stars(w)}</button>
           <button data-a="t">${m.on === false ? '启用' : '关掉'}</button>
           <button data-a="d">删除</button>
         </div>`;
@@ -1634,8 +1653,9 @@ $('giftClose').onclick = () => $('dlgGift').close();
 
 /* ---------- 右侧标签页 ---------- */
 document.querySelectorAll('.tab').forEach(t => {
+  t.setAttribute('aria-selected', t.classList.contains('on') ? 'true' : 'false');
   t.onclick = () => {
-    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+    document.querySelectorAll('.tab').forEach(x => { const on = x === t; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false'); });
     document.querySelectorAll('.tab-body').forEach(b => { b.hidden = b.id !== 'tab-' + t.dataset.tab; });
   };
 });
@@ -1717,7 +1737,7 @@ function openOutfitEdit(o) {
   const vid = o.kind === 'video' || isVideo(o.file);
   $('outfitPreview').innerHTML = vid
     ? `<video src="${o.file}" autoplay muted loop playsinline></video>`
-    : `<img src="${o.file}" alt="">`;
+    : `<img src="${o.file}" alt="造型预览">`;
   $('outfitTitle').textContent = '编辑造型';
   $('outfitLabel').value = o.label || '';
   $('outfitDesc').value = o.desc || '';
@@ -1745,7 +1765,7 @@ $('outfitFile').onchange = async e => {
   editingOutfitId = '';
   $('outfitPreview').innerHTML = isVid
     ? `<video src="${pendingOutfitImg}" autoplay muted loop playsinline></video>`
-    : `<img src="${pendingOutfitImg}">`;
+    : `<img src="${pendingOutfitImg}" alt="造型预览">`;
   $('outfitTitle').textContent = '放进衣橱';
   $('outfitSave').textContent = '挂进衣橱并换上';
   $('outfitLabel').value = '';
@@ -1834,7 +1854,7 @@ function renderCustomVoices() {
   list.forEach(v => {
     const d = document.createElement('div');
     d.className = 'cv-item' + ($('cfgVoice').value === v.id ? ' on' : '');
-    d.innerHTML = `<div class="cv-main"><b>${esc(v.label)}</b><span class="sub">${esc(v.desc || '')}</span></div><button type="button" class="small cv-use">选用</button><button type="button" class="small cv-del" title="删除">✕</button>`;
+    d.innerHTML = `<div class="cv-main"><b>${esc(v.label)}</b><span class="sub">${esc(v.desc || '')}</span></div><button type="button" class="small cv-use">选用</button><button type="button" class="small cv-del" title="删除" aria-label="删除这个自定义声音">✕</button>`;
     d.querySelector('.cv-use').onclick = () => { $('cfgVoice').value = v.id; updateVoiceDesc(); renderCustomVoices(); };
     d.querySelector('.cv-del').onclick = async () => {
       if (!confirm('删除自定义声音「' + v.label + '」？')) return;
@@ -1913,7 +1933,7 @@ function schedRowHTML(e = {}) {
     <span class="sc-sep">→</span>
     <input type="time" class="sc-to" value="${esc(e.to || '')}">
     <input type="text" class="sc-text" value="${esc(e.text || '')}" placeholder="她此刻在做什么" maxlength="120">
-    <button type="button" class="sc-del ghost small" title="删除这条">✕</button>
+    <button type="button" class="sc-del ghost small" title="删除这条" aria-label="删除这条日程">✕</button>
   </div>`;
 }
 function bindSchedDel() {
@@ -2440,7 +2460,7 @@ function renderTtsPanel() {
       ttsPresetsCache.forEach(p => {
         const d = document.createElement('div');
         d.className = 'tts-item';
-        d.innerHTML = `<div class="tts-main"><b>${esc(p.name)}</b><span class="sub">${esc(ttsVoiceLabel(p.voice))} · ${esc(p.rate || '')} · ${esc(p.pitch || '')}</span></div><div class="tts-ops"><button type="button" class="tts-apply small">套用</button><button type="button" class="tts-del small ghost">✕</button></div>`;
+        d.innerHTML = `<div class="tts-main"><b>${esc(p.name)}</b><span class="sub">${esc(ttsVoiceLabel(p.voice))} · ${esc(p.rate || '')} · ${esc(p.pitch || '')}</span></div><div class="tts-ops"><button type="button" class="tts-apply small">套用</button><button type="button" class="tts-del small ghost" aria-label="删除这个预设">✕</button></div>`;
         d.querySelector('.tts-apply').onclick = () => {
           if (p.voice) $('cfgVoice').value = p.voice;
           $('cfgRate').value = parseInt(String(p.rate || '+0%').replace('%', '')) || 0;
@@ -2466,7 +2486,7 @@ function renderTtsPanel() {
         const d = document.createElement('div');
         d.className = 'tts-item';
         const t = c.at ? new Date(c.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
-        d.innerHTML = `<div class="tts-main"><b>${esc(c.text.slice(0, 24))}${c.text.length > 24 ? '…' : ''}</b><span class="sub">${esc(ttsVoiceLabel(c.voice))} · ${esc(t)}</span></div><div class="tts-ops"><button type="button" class="tts-play small">▶</button><a class="tts-dl small" href="/api/tts/clip/${encodeURIComponent(c.id)}" download="tts-${esc(c.id)}.${esc(c.ext || 'mp3')}">⬇</a><button type="button" class="tts-del small ghost">✕</button></div>`;
+        d.innerHTML = `<div class="tts-main"><b>${esc(c.text.slice(0, 24))}${c.text.length > 24 ? '…' : ''}</b><span class="sub">${esc(ttsVoiceLabel(c.voice))} · ${esc(t)}</span></div><div class="tts-ops"><button type="button" class="tts-play small" aria-label="试听这条语音">▶</button><a class="tts-dl small" href="/api/tts/clip/${encodeURIComponent(c.id)}" download="tts-${esc(c.id)}.${esc(c.ext || 'mp3')}" aria-label="下载这条语音">⬇</a><button type="button" class="tts-del small ghost" aria-label="删除这条生成记录">✕</button></div>`;
         d.querySelector('.tts-play').onclick = () => {
           const pl = $('ttsPlayer');
           pl.hidden = false; pl.src = '/api/tts/clip/' + encodeURIComponent(c.id); pl.play().catch(() => {});
@@ -2523,7 +2543,7 @@ function renderCharList() {
   (S.characters || []).forEach(c => {
     const d = document.createElement('div');
     d.className = 'char-item' + (c.active ? ' on' : '');
-    d.innerHTML = `<div class="ci-av"><img src="${c.avatar || ''}" alt=""><button type="button" class="ci-cam" title="更换头像">📷</button></div><div class="ci-main"><b>${esc(c.name)}${c.nickname ? ' · ' + esc(c.nickname) : ''}</b><span class="sub">${c.lastText ? esc(c.lastText) : '还没有聊过'}</span></div><span class="ci-meta">${esc(c.stage)} ${c.affection}</span>${c.active ? '' : '<button type="button" class="ci-del" title="删除角色">✕</button>'}`;
+    d.innerHTML = `<div class="ci-av"><img src="${c.avatar || ''}" alt=""></div><button type="button" class="ci-main" aria-label="切换到角色「${esc(c.name)}」${c.active ? '（当前）' : ''}"><b>${esc(c.name)}${c.nickname ? ' · ' + esc(c.nickname) : ''}</b><span class="sub">${c.lastText ? esc(c.lastText) : '还没有聊过'}</span></button><span class="ci-meta">${esc(c.stage)} ${c.affection}</span><button type="button" class="ci-cam" title="更换头像" aria-label="更换「${esc(c.name)}」的头像">📷</button>${c.active ? '' : `<button type="button" class="ci-del" title="删除角色" aria-label="删除角色「${esc(c.name)}」">✕</button>`}`;
     d.onclick = async e => {
       if (e.target.classList.contains('ci-del') || e.target.classList.contains('ci-cam')) return;
       if (c.active) { $('dlgChars').close(); return; }
@@ -2558,6 +2578,7 @@ $('charAvatarFile').onchange = async e => {
   if (avatarTargetId === S.activeId) await refreshChat();
 };
 $('brandBtn').onclick = async () => { await refreshState(); renderCharList(); $('dlgChars').showModal(); };
+$('brandBtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('brandBtn').click(); } };
 $('charClose').onclick = () => $('dlgChars').close();
 let pendingNewAvatar = '';
 $('charNewBtn').onclick = () => {
@@ -2575,7 +2596,7 @@ $('newCharAvatarFile').onchange = async e => {
   if (!f) return;
   if (f.type.startsWith('video/')) { alert('头像请用图片'); e.target.value = ''; return; }
   pendingNewAvatar = await shrink(f, 512);
-  $('newCharAvatarPreview').innerHTML = `<img src="${pendingNewAvatar}">`;
+  $('newCharAvatarPreview').innerHTML = `<img src="${pendingNewAvatar}" alt="头像预览">`;
   e.target.value = '';
 };
 $('newCharName').oninput = () => {
@@ -2793,7 +2814,11 @@ function renderStickers() {
     const d = document.createElement('div');
     d.className = 'sticker-cell';
     d.title = s.name;
-    d.innerHTML = `<img src="${s.file}" alt="${esc(s.name)}">${s.custom ? '<button type="button" class="sdel" title="删除">✕</button>' : ''}`;
+    d.setAttribute('role', 'button');
+    d.setAttribute('tabindex', '0');
+    d.setAttribute('aria-label', '发送表情包「' + s.name + '」');
+    d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); d.click(); } };
+    d.innerHTML = `<img src="${s.file}" alt="${esc(s.name)}">${s.custom ? `<button type="button" class="sdel" title="删除" aria-label="删除表情包「${esc(s.name)}」">✕</button>` : ''}`;
     d.onclick = async e => {
       if (e.target.classList.contains('sdel')) return;
       $('stickerPanel').hidden = true;
@@ -2819,7 +2844,11 @@ function renderStickers() {
   const add = document.createElement('div');
   add.className = 'sticker-cell add';
   add.innerHTML = '<div>＋<br>上传</div>';
+  add.setAttribute('role', 'button');
+  add.setAttribute('tabindex', '0');
+  add.setAttribute('aria-label', '上传表情包');
   add.onclick = () => $('stickerFile').click();
+  add.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('stickerFile').click(); } };
   grid.appendChild(add);
 }
 $('btnSticker').onclick = () => {

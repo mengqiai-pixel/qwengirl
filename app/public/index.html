@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <title>AI 女友</title>
 <link rel="icon" href="/images/avatar.jpg">
-<link rel="stylesheet" href="/style.css?v=20261251">
+<link rel="stylesheet" href="/style.css?v=20261252">
 </head>
 <body>
-<div id="offlineBar" class="offline-bar" hidden>网络已断开，恢复后会自动重连…</div>
+<div id="offlineBar" class="offline-bar" role="status" aria-live="polite" aria-atomic="true" hidden>网络已断开，恢复后会自动重连…</div>
 <header>
-  <div class="brand" id="brandBtn" title="切换角色">
+  <div class="brand" id="brandBtn" title="切换角色" role="button" tabindex="0" aria-label="切换角色">
     <div class="brand-avatar" id="brandAvatar"></div>
     <div>
       <b id="charName">林知夏</b>
@@ -24,24 +24,24 @@
     <span class="num" id="affNum">20</span>
   </div>
   <div class="ops">
-    <button id="btnLookMobile" class="mob-only" title="形象与衣橱">👗</button>
-    <button id="btnMemMobile" class="mob-only" title="记忆与日记">🧠</button>
-    <button id="btnGift" title="送她一份礼物">🎁<span class="lbl"> 礼物</span></button>
-    <button id="btnStories" title="故事空间（平行剧情支线）">📖<span class="lbl"> 故事</span></button>
-    <button id="btnDiary" title="看她写的日记">📔<span class="lbl"> 日记</span></button>
-    <button id="btnTts" title="自动朗读她的话">🔇<span class="lbl"> 语音</span></button>
-    <button id="btnTheme" title="切换深色/浅色">🌙</button>
-    <button id="btnSettings" title="设置">⚙<span class="lbl"> 设置</span></button>
+    <button id="btnLookMobile" class="mob-only" title="形象与衣橱" aria-label="形象与衣橱">👗</button>
+    <button id="btnMemMobile" class="mob-only" title="记忆与日记" aria-label="记忆与日记">🧠</button>
+    <button id="btnGift" title="送她一份礼物" aria-label="送她一份礼物">🎁<span class="lbl"> 礼物</span></button>
+    <button id="btnStories" title="故事空间（平行剧情支线）" aria-label="故事空间">📖<span class="lbl"> 故事</span></button>
+    <button id="btnDiary" title="看她写的日记" aria-label="她的日记">📔<span class="lbl"> 日记</span></button>
+    <button id="btnTts" title="自动朗读她的话" aria-label="自动朗读" aria-pressed="false">🔇<span class="lbl"> 语音</span></button>
+    <button id="btnTheme" title="切换深色/浅色" aria-label="切换深色/浅色">🌙</button>
+    <button id="btnSettings" title="设置" aria-label="设置">⚙<span class="lbl"> 设置</span></button>
   </div>
 </header>
 
 <main>
   <aside class="panel look" id="lookPanel">
-    <button class="drawer-close" id="closeLook" title="关闭">✕</button>
+    <button class="drawer-close" id="closeLook" title="关闭" aria-label="关闭形象与衣橱">✕</button>
     <div class="photo-wrap" id="photoWrap">
       <div class="photo-glow"></div>
       <div class="photo-slot" id="photoSlot"></div>
-      <div class="thinking-chip" id="thinkingChip" hidden><span></span><span></span><span></span></div>
+      <div class="thinking-chip" id="thinkingChip" role="status" aria-label="她正在输入" hidden><span></span><span></span><span></span></div>
       <div class="mood-chip" id="moodChip" hidden></div>
       <div class="outfit-chip" id="outfitChip" hidden></div>
     </div>
@@ -73,7 +73,7 @@
       <div class="outfit-chip" id="mobOutfitChip" hidden></div>
     </div>
     <div id="storyBanner" class="story-banner" hidden></div>
-    <div id="log"></div>
+    <div id="log" role="log" aria-live="polite" aria-label="聊天记录"></div>
     <div class="sticker-panel" id="stickerPanel" hidden>
       <div class="sticker-head">
         <b>表情包</b>
@@ -87,34 +87,34 @@
     <div class="pending-sticker" id="pendingStickerBar" hidden></div>
     <form id="form">
       <textarea id="input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
-      <button type="button" id="btnSticker" title="表情包">😊</button>
-      <button type="button" id="btnMediaGen" title="让她画一张（生图）">🎨</button>
-      <button type="button" id="btnMic" title="语音输入">🎤</button>
+      <button type="button" id="btnSticker" title="表情包" aria-label="表情包">😊</button>
+      <button type="button" id="btnMediaGen" title="让她画一张（生图）" aria-label="让她画一张（生图）">🎨</button>
+      <button type="button" aria-label="语音输入" id="btnMic" title="语音输入">🎤</button>
       <button type="submit" id="sendBtn">发送</button>
     </form>
   </section>
 
   <aside class="panel mems" id="memPanel">
-    <button class="drawer-close" id="closeMem" title="关闭">✕</button>
-    <div class="tabs">
-      <button class="tab on" data-tab="mem">记忆</button>
-      <button class="tab" data-tab="follow">她记着的事 <span class="badge" id="followBadge" hidden></span></button>
-      <button class="tab" data-tab="diary">日记</button>
+    <button class="drawer-close" id="closeMem" title="关闭" aria-label="关闭记忆与日记">✕</button>
+    <div class="tabs" role="tablist" aria-label="记忆面板">
+      <button type="button" class="tab on" id="tabBtn-mem" role="tab" aria-selected="true" aria-controls="tab-mem" data-tab="mem">记忆</button>
+      <button type="button" class="tab" id="tabBtn-follow" role="tab" aria-selected="false" aria-controls="tab-follow" data-tab="follow">她记着的事 <span class="badge" id="followBadge" hidden></span></button>
+      <button type="button" class="tab" id="tabBtn-diary" role="tab" aria-selected="false" aria-controls="tab-diary" data-tab="diary">日记</button>
     </div>
-    <div class="tab-body" id="tab-mem">
+    <div class="tab-body" id="tab-mem" role="tabpanel" aria-labelledby="tabBtn-mem">
       <div class="row" style="margin-bottom:10px">
         <button id="btnRescan">重新抽取</button>
         <button id="btnAddMem">手动加一条</button>
       </div>
       <div id="memList"></div>
     </div>
-    <div class="tab-body" id="tab-follow" hidden>
+    <div class="tab-body" id="tab-follow" role="tabpanel" aria-labelledby="tabBtn-follow" hidden>
       <div class="row" style="margin-bottom:10px">
         <button id="btnAddFollow">手动记一件事</button>
       </div>
       <div id="followList"></div>
     </div>
-    <div class="tab-body" id="tab-diary" hidden>
+    <div class="tab-body" id="tab-diary" role="tabpanel" aria-labelledby="tabBtn-diary" hidden>
       <div class="row" style="margin-bottom:10px">
         <button id="btnWriteDiary">根据聊天写一篇日记</button>
       </div>
@@ -125,7 +125,7 @@
 </main>
 
 <!-- 设置 -->
-<dialog id="dlgSettings">
+<dialog id="dlgSettings" aria-label="设置">
   <form method="dialog" class="dlg">
     <h2>设置</h2>
     <div class="dlg-grid">
@@ -323,7 +323,7 @@
 </dialog>
 
 <!-- 角色书（世界书） -->
-<dialog id="dlgBook">
+<dialog id="dlgBook" aria-label="角色书 · 世界书">
   <form method="dialog" class="dlg">
     <h2>角色书 · 世界书</h2>
     <p class="hint" style="margin:0 0 10px">关键词出现在当前这句或最近几条对话里时，这条设定才会注入提示词；「常驻」条目每轮都带。参考酒馆 World Info 的条目形式。</p>
@@ -346,7 +346,7 @@
 </dialog>
 
 <!-- 角色卡 -->
-<dialog id="dlgCard">
+<dialog id="dlgCard" aria-label="角色卡 · 她怎么说话">
   <form method="dialog" class="dlg">
     <h2>角色卡 · 她怎么说话</h2>
     <p class="hint" style="margin:0 0 10px">把「她怎么说话」拆成可执行字段，留空即不输出该字段。</p>
@@ -376,7 +376,7 @@
 </dialog>
 
 <!-- 新衣服 -->
-<dialog id="dlgOutfit">
+<dialog id="dlgOutfit" aria-labelledby="outfitTitle">
   <form method="dialog" class="dlg">
     <h2 id="outfitTitle">放进衣橱</h2>
     <div class="outfit-form">
@@ -395,7 +395,7 @@
 </dialog>
 
 <!-- 礼物 -->
-<dialog id="dlgGift">
+<dialog id="dlgGift" aria-label="送她一份礼物">
   <form method="dialog" class="dlg">
     <h2>送她一份礼物</h2>
     <p class="hint" style="margin-bottom:12px">每种礼物每天送一次。她会用自己的方式收下。</p>
@@ -407,7 +407,7 @@
 </dialog>
 
 <!-- 日记 -->
-<dialog id="dlgDiary">
+<dialog id="dlgDiary" aria-label="她的日记">
   <form method="dialog" class="dlg">
     <h2>她的日记</h2>
     <div id="diaryModalList" class="diary-list"></div>
@@ -419,7 +419,7 @@
 </dialog>
 
 <!-- 角色切换 -->
-<dialog id="dlgChars">
+<dialog id="dlgChars" aria-label="我的角色">
   <form method="dialog" class="dlg">
     <h2>我的角色</h2>
     <div id="charList" class="char-list"></div>
@@ -435,7 +435,7 @@
 </dialog>
 
 <!-- 相册（她会发这些照片） -->
-<dialog id="dlgGallery">
+<dialog id="dlgGallery" aria-label="相册">
   <form method="dialog" class="dlg">
     <h2>相册</h2>
     <p class="hint" style="margin:0 0 10px">这里放你想让她发给你的照片（自拍、日常照等）。聊天时你让她「发张照片」，或者她自己想给你看时，会从相册和图片造型里挑一张发过来；点照片可以看大图（支持缩放）。</p>
@@ -464,12 +464,12 @@
 </dialog>
 
 <!-- 此刻的她：当前状态 + 状态足迹 + 场景库 -->
-<dialog id="dlgNow">
+<dialog id="dlgNow" aria-label="此刻的她">
   <form method="dialog" class="dlg">
     <h2>此刻的她</h2>
     <p class="hint" style="margin:0 0 10px">她现在在哪、在做什么、什么表情。聊天里场景或活动变化时她会自己更新，切换场景会自动换成那个场景里会做的事；每次变化都会记进下面的状态足迹。</p>
     <label class="chk" style="margin:0 0 8px"><input type="checkbox" id="chkChatBg" checked> 聊天背景用当前场景图（场景库里有图的场景）</label>
-    <div id="nowCard" class="now-card"></div>
+    <div id="nowCard" class="now-card" aria-live="polite" aria-atomic="true"></div>
     <div class="now-edit" id="nowEdit" hidden>
       <div class="dlg-grid">
         <div class="col">
@@ -515,7 +515,7 @@
 </dialog>
 
 <!-- 编辑照片信息 -->
-<dialog id="dlgGalleryEdit">
+<dialog id="dlgGalleryEdit" aria-label="编辑照片">
   <form method="dialog" class="dlg" style="max-width:420px">
     <h2>编辑照片</h2>
     <label>名字 <input type="text" id="geLabel" maxlength="20" placeholder="比如：自拍、海边、今天穿的"></label>
@@ -529,7 +529,7 @@
 </dialog>
 
 <!-- 故事空间（故事支线） -->
-<dialog id="dlgStories">
+<dialog id="dlgStories" aria-label="故事空间">
   <form method="dialog" class="dlg">
     <h2>故事空间</h2>
     <p class="hint" style="margin:0 0 10px">给角色开一段独立于主线的故事支线：写清地点、时间、穿着、氛围和开场白，点「开启这条支线」就会进入一段单独的聊天，不影响主线。</p>
@@ -553,7 +553,7 @@
 </dialog>
 
 <!-- 新建 / 编辑故事支线 -->
-<dialog id="dlgStoryEdit">
+<dialog id="dlgStoryEdit" aria-labelledby="storyEditTitle">
   <form method="dialog" class="dlg">
     <h2 id="storyEditTitle">新建故事支线</h2>
     <div class="dlg-grid">
@@ -581,7 +581,7 @@
 </dialog>
 
 <!-- 导入完整备份：选择方式 -->
-<dialog id="dlgBackupImport">
+<dialog id="dlgBackupImport" aria-label="导入完整备份">
   <form method="dialog" class="dlg" style="max-width:440px">
     <h2>导入完整备份</h2>
     <p class="hint" id="backupImportInfo" style="margin:0 0 10px"></p>
@@ -594,7 +594,7 @@
 </dialog>
 
 <!-- 新建角色 -->
-<dialog id="dlgNewChar">
+<dialog id="dlgNewChar" aria-label="新建角色">
   <form method="dialog" class="dlg">
     <h2>新建角色</h2>
     <div class="newchar-form">
@@ -625,7 +625,7 @@
   </form>
 </dialog>
 
-<script src="/app.js?v=20261251"></script>
+<script src="/app.js?v=20261252"></script>
 <script>
 (function () {
   function check() {

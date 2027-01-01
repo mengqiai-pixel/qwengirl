@@ -303,7 +303,73 @@ function block(src, startRe, endRe) {
     ok('设置保存媒体接口与场景发图几率', /\$\('cfgMediaEndpoint'\)\.value = md\.endpoint \|\| '';/.test(appSrc) && /media: \{ enabled: \$\('cfgMediaEnabled'\)\.checked, provider: \$\('cfgMediaProvider'\)\.value, endpoint: \$\('cfgMediaEndpoint'\)\.value\.trim\(\), model: \$\('cfgMediaModel'\)\.value\.trim\(\), videoModel: \$\('cfgMediaVideoModel'\)\.value\.trim\(\) \}/.test(appSrc) && /sceneMedia: \{ enabled: \$\('cfgScenePhoto'\)\.checked, chance: Math\.max\(0, Math\.min\(100, parseInt\(\$\('cfgScenePhotoChance'\)\.value, 10\) \|\| 0\)\) \}/.test(appSrc) && /if \(d\.sceneMedia\) config\.sceneMedia = scenemedia\.normalizeConfig\(Object\.assign\(\{\}, config\.sceneMedia \|\| \{\}, d\.sceneMedia\)\);/.test(serverSrc));
     ok('留空不覆盖已保存的 Key（大模型 / 生图都能清除）', /else if \(!d\.api\.key\) nextApi\.key = cur\.key \|\| '';/.test(serverSrc) && /else if \(!d\.media\.key\) nextM\.key = curM\.key \|\| '';/.test(serverSrc) && /id="btnClearMediaKey"/.test(htmlSrc) && /id="btnClearLlmKey"/.test(htmlSrc));
     ok('场景发图失败不弹窗打扰（只有手动画图才提示）', /if \(j\.source !== 'scene'\) alert\('生成失败：'/.test(appSrc));
-    ok('前端资源版本已升级', /v=20261251/.test(htmlSrc));
+    ok('前端资源版本已升级', /v=20261252/.test(htmlSrc));
+  }
+
+
+  console.log('\n[26] 界面可访问性：触控目标 ≥44 / 小字对比度 AA / aria 语义');
+  {
+    const rgbOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const lumOf = h => {
+      const c = rgbOf(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const contrastOf = (a, b) => { const l1 = lumOf(a), l2 = lumOf(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+    const tokensOf = (startRe) => {
+      const m = startRe.exec(cssSrc); if (!m) return {};
+      const seg = cssSrc.slice(m.index, cssSrc.indexOf('}', m.index));
+      const o = {};
+      seg.replace(/--([a-z0-9-]+):[ \t]*(#[0-9a-fA-F]{6})/g, (_, k, v) => { o[k] = v.toLowerCase(); });
+      return o;
+    };
+    const L = tokensOf(/:root\{/);
+    const D = tokensOf(/\[data-theme="dark"\]\{/);
+    const cOn = (fg, bg) => contrastOf(fg, bg);
+
+    // —— 触控目标 ——
+    ok('全局 button 最小 44×44', /button\{[^}]*min-height:44px[^}]*min-width:44px/.test(cssSrc));
+    ok('小按钮 button.small 最小 44', /button\.small\{[^}]*min-height:44px;min-width:44px/.test(cssSrc));
+    ok('输入控件（含无 type 输入框）最小高度 44', /input:not\(\[type\]\),input\[type=text\][^{]*\{min-height:44px\}/.test(cssSrc) && /textarea\{[^}]*min-height:44px/.test(cssSrc));
+    ok('衣橱操作条三个按钮 44×44', /\.outfit-ops button\{[^}]*min-width:44px;min-height:44px/.test(cssSrc));
+    ok('相册操作按钮 44×44', /\.gallery-item \.g-edit,[^{]*\{[^}]*min-height:44px/.test(cssSrc) && /\.gallery-item \.g-fav/.test(cssSrc));
+    ok('消息操作按钮视觉 28px、点击区用伪元素扩到 44', /\.msg \.speak\{[^}]*min-height:0;height:28px;min-width:44px/.test(cssSrc) && /\.msg \.mop::before,\.msg \.speak::before\{[^}]*height:44px;min-width:44px/.test(cssSrc));
+    ok('消息操作按钮常显（不再只在 hover 出现）', /\.msg \.mop\{[^}]*opacity:1/.test(cssSrc));
+    ok('表情删除按钮 44×44 且 hover 设备外常显', /\.sticker-cell \.sdel\{[^}]*width:44px;height:44px/.test(cssSrc) && /@media \(hover: none\)\{\.sticker-cell \.sdel\{opacity:1\}\}/.test(cssSrc) && /\.sticker-cell:hover \.sdel,\.sticker-cell:focus-within \.sdel\{opacity:1\}/.test(cssSrc));
+    ok('故事收藏 / 场景收藏按钮 44×44', /\.story-card \.sc-fav\{[^}]*width:44px;height:44px/.test(cssSrc) && /\.scene-head \.scene-fav\{[^}]*width:44px;height:44px/.test(cssSrc));
+    ok('大图查看器按钮 44×44', /\.img-viewer \.iv-btn\{[^}]*width:44px;height:44px/.test(cssSrc) && /\.img-viewer \.iv-close\{[^}]*width:44px;height:44px/.test(cssSrc));
+    ok('手机顶栏按钮 44×44、抽屉关闭钮 44×44', /header \.ops button\{[^}]*width:44px;height:44px/.test(cssSrc) && /\.drawer-close\{display:grid;place-items:center;position:absolute;[^}]*width:44px;height:44px/.test(cssSrc));
+    ok('设置手风琴标题最小高度 44', /h3\.set-sec-head\{[^}]*min-height:44px/.test(cssSrc));
+    ok('角色行主按钮与删除钮不矮于 44', /\.char-item \.ci-main\{[^}]*min-height:44px/.test(cssSrc) && /\.char-item \.ci-cam\{[^}]*width:44px;height:44px/.test(cssSrc));
+
+    // —— 对比度（WCAG AA：小字 4.5、大字/UI 3） ——
+    ok('浅色 token 已加深（accent/muted/ink-2）', L.accent === '#96562b' && L.muted === '#6f5f4e' && L['ink-2'] === '#5a4d41' && L['accent-bg'] === '#96562b');
+    ok('深色 token 已提亮（accent/muted）', D.accent === '#e09a6b' && D.muted === '#a8977f' && D['accent-bg'] === '#9a5a2e');
+    ok('浅色小字 muted 在 cream/card/card-2/sand 上 ≥4.5', ['cream', 'card', 'card-2', 'sand'].every(k => cOn(L.muted, L[k]) >= 4.5), '最低 ' + Math.min(...['cream', 'card', 'card-2', 'sand'].map(k => cOn(L.muted, L[k]))).toFixed(2));
+    ok('深色小字 muted 在 cream/card/card-2/sand 上 ≥4.5', ['cream', 'card', 'card-2', 'sand'].every(k => cOn(D.muted, D[k]) >= 4.5), '最低 ' + Math.min(...['cream', 'card', 'card-2', 'sand'].map(k => cOn(D.muted, D[k]))).toFixed(2));
+    ok('浅色正文 ink-2 在 cream/card/sand 上 ≥4.5', ['cream', 'card', 'sand'].every(k => cOn(L['ink-2'], L[k]) >= 4.5));
+    ok('浅色强调色文字 accent 在 cream/card 上 ≥4.5', cOn(L.accent, L.cream) >= 4.5 && cOn(L.accent, L.card) >= 4.5);
+    ok('深色强调色文字 accent 在 card/card-2/sand 上 ≥4.5', ['card', 'card-2', 'sand'].every(k => cOn(D.accent, D[k]) >= 4.5));
+    ok('白字在渐变两端（accent-2 / accent-bg）≥4.5（浅色）', cOn('#ffffff', L['accent-2']) >= 4.5 && cOn('#ffffff', L['accent-bg']) >= 4.5, cOn('#ffffff', L['accent-2']).toFixed(2));
+    ok('白字在渐变两端（accent-2 / accent-bg）≥4.5（深色）', cOn('#ffffff', D['accent-2']) >= 4.5 && cOn('#ffffff', D['accent-bg']) >= 4.5, cOn('#ffffff', D['accent-2']).toFixed(2));
+    ok('UI 组件边框 line-ctrl 对卡片 ≥3', cOn(L['line-ctrl'], L.card) >= 3 && cOn(D['line-ctrl'], D.card) >= 3);
+    ok('主按钮 / 聊天自己的气泡用加深后的渐变', /button\.primary\{background:linear-gradient\(135deg,var\(--accent-2\),var\(--accent-bg\)\)/.test(cssSrc) && /\.msg\.me \.bubble\{[^}]*linear-gradient\(135deg,var\(--accent-2\),var\(--accent-bg\)\)/.test(cssSrc));
+
+    // —— aria 语义 ——
+    ok('标签页导航：tablist / tab / aria-selected / aria-controls / tabpanel', /role="tablist"/.test(htmlSrc) && /role="tab" aria-selected="true" aria-controls="tab-mem"/.test(htmlSrc) && /role="tab" aria-selected="false" aria-controls="tab-follow"/.test(htmlSrc) && /role="tabpanel" aria-labelledby="tabBtn-mem"/.test(htmlSrc));
+    ok('顶栏纯图标按钮补齐 aria-label', ['btnLookMobile', 'btnMemMobile', 'btnTheme', 'btnSettings'].every(id => new RegExp('id="' + id + '"[^>]*aria-label=').test(htmlSrc)));
+    ok('品牌区可键盘触发（role=button + tabindex + aria-label）', /id="brandBtn"[^>]*role="button" tabindex="0" aria-label="切换角色"/.test(htmlSrc));
+    ok('抽屉关闭钮与输入区图标钮有 aria-label', ['closeLook', 'closeMem', 'btnSticker', 'btnMediaGen'].every(id => new RegExp('id="' + id + '"[^>]*aria-label=').test(htmlSrc)) && /aria-label="语音输入"[^>]*id="btnMic"/.test(htmlSrc));
+    ok('语音开关同步 aria-pressed', /aria-pressed="false"/.test(htmlSrc) && /setAttribute\('aria-pressed', ttsAuto \? 'true' : 'false'\)/.test(appSrc));
+    ok('状态区用 polite 而非 assertive', /id="offlineBar"[^>]*role="status" aria-live="polite"/.test(htmlSrc) && /id="nowCard"[^>]*aria-live="polite"/.test(htmlSrc) && /id="log" role="log" aria-live="polite"/.test(htmlSrc) && !/aria-live="assertive"/.test(htmlSrc + appSrc));
+    ok('toast 用 role=status + aria-live=polite', /el\.setAttribute\('role', 'status'\)/.test(appSrc) && /el\.setAttribute\('aria-live', 'polite'\)/.test(appSrc) && /el\.setAttribute\('aria-atomic', 'true'\)/.test(appSrc));
+    ok('弹窗有可读名称（aria-label / aria-labelledby）', /<dialog id="dlgSettings" aria-label="设置">/.test(htmlSrc) && /<dialog id="dlgOutfit" aria-labelledby="outfitTitle">/.test(htmlSrc) && /<dialog id="dlgGallery" aria-label="相册">/.test(htmlSrc));
+    ok('动态生成图片有 alt（装饰头像 alt=""，内容图带名字）', /<img src="\$\{S\.look\.avatar\}" alt="">/.test(appSrc) && /<img src="\$\{g\.file\}" alt="\$\{esc\(g\.label \|\| '照片'\)\}"/.test(appSrc) && /<img src="\$\{sc\.image\}" alt="\$\{esc\(sc\.name\)\}"/.test(appSrc));
+    ok('衣橱/相册/场景/表情可点区域有 role+tabindex+aria-label', /class="outfit-media" role="button" tabindex="0" aria-label="穿上「/.test(appSrc) && /role="button" tabindex="0" aria-label="查看大图：/.test(appSrc) && /aria-label="查看场景图：/.test(appSrc) && /class="sdel"[^>]*aria-label="删除表情包/.test(appSrc));
+    ok('相册多选复选框语义（role=checkbox + aria-checked）', /class="g-check" role="checkbox" tabindex="0" aria-checked="\$\{gallerySelected\.has\(g\.id\) \? 'true' : 'false'\}" aria-label="选择这张照片"/.test(appSrc));
+    ok('可点图片支持键盘 Enter/Space', /onkeydown = e => \{ if \(e\.key === 'Enter' \|\| e\.key === ' '\)/.test(appSrc) && /imgEl\.onkeydown/.test(appSrc) && /mediaEl\.onkeydown/.test(appSrc));
+    ok('消息操作按钮带 aria-label', /aria-label="朗读这条消息"/.test(appSrc) && /aria-label="重新生成这条回复"/.test(appSrc) && /aria-label="删除这条消息"/.test(appSrc));
+    ok('收藏/当前态用 aria-pressed / aria-current', /aria-pressed="\$\{g\.favorite \? 'true' : 'false'\}"/.test(appSrc) && /aria-current="true"/.test(appSrc) && /aria-pressed="\$\{s\.favorite \? 'true' : 'false'\}"/.test(appSrc));
+    ok('大图查看器为 modal dialog 且按钮有 aria-label', /setAttribute\('role', 'dialog'\)/.test(appSrc) && /setAttribute\('aria-modal', 'true'\)/.test(appSrc) && /setAttribute\('aria-label', '查看图片'\)/.test(appSrc) && /aria-label="关闭大图"/.test(appSrc));
   }
 
   console.log('\n通过 ' + pass + ' / 失败 ' + fail);
