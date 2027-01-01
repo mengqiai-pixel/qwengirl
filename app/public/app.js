@@ -1190,7 +1190,7 @@ try {
 } catch { BRIDGE = 'err'; }
 const NATIVE_VOICE = BRIDGE === 'ok';
 const CAN_WEB_ASR = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
-const RECORD_BRIDGE = BRIDGE === 'ok' && typeof window.ZhixiaNative.startRecord === 'function';
+const RECORD_BRIDGE = !!(window.ZhixiaNative && typeof window.ZhixiaNative.startRecord === 'function');
 let recog = null, listening = false, nativeActive = false, nativeVoiceBase = '', nativeVoiceTimer = null, webRec = null, nativeRecording = false, nativeRecBase = '', nativeRecTimer = null;
 const MIC_ERRORS = {
   'not-allowed': '没有麦克风权限：请在浏览器/系统设置里允许麦克风，或直接用文字输入',
@@ -1290,6 +1290,7 @@ async function startWebAsr(hint) {
     rec.timer = setTimeout(() => { if (webRec === rec) stopWebAsr(); }, 20000);
   } catch (e) {
     resetMic();
+    if (RECORD_BRIDGE) { startNativeRecord('网页录音不可用，改用原生录音：说完再点一次'); return; }
     showToast('无法打开麦克风：' + ((e && e.message) || '请检查权限') + '，或直接用文字输入');
   }
 }
@@ -1369,6 +1370,7 @@ $('btnMic').onclick = () => {
     return;
   }
   if (BRIDGE === 'old' || BRIDGE === 'err') {
+    if (RECORD_BRIDGE) { startNativeRecord('App 版本较旧，改用录音识别：说完再点一次'); return; }
     if (CAN_WEB_ASR) { startWebAsr('App 版本较旧，改用录音识别：说完再点一次'); return; }
     showToast('当前 App 版本过旧，请安装新版 APK 后再用语音输入');
     return;
@@ -1428,8 +1430,8 @@ function renderClientInfo() {
     try { v = window.ZhixiaNative.version ? window.ZhixiaNative.version() : ''; } catch {}
     try { ready = window.ZhixiaNative.voiceReady && window.ZhixiaNative.voiceReady() ? '系统语音识别可用' : '系统语音识别不可用'; } catch {}
     el.textContent = '客户端：Android App ' + (v || '?') + ' · 语音桥正常' + (ready ? ' · ' + ready : '') + (RECORD_BRIDGE ? ' · 原生录音可用' : (CAN_WEB_ASR ? ' · 网页录音可用' : ' · 录音不可用'));
-  } else if (BRIDGE === 'old') el.textContent = '客户端：Android App 旧版（语音桥不可用，请安装新版 APK）' + (CAN_WEB_ASR ? ' · 录音识别可用' : '');
-  else if (BRIDGE === 'err') el.textContent = '客户端：Android App（语音桥异常，请安装新版 APK）' + (CAN_WEB_ASR ? ' · 录音识别可用' : '');
+  } else if (BRIDGE === 'old') el.textContent = '客户端：Android App 旧版（语音桥不可用，请安装新版 APK）' + (RECORD_BRIDGE ? ' · 原生录音可用' : (CAN_WEB_ASR ? ' · 网页录音可用' : ''));
+  else if (BRIDGE === 'err') el.textContent = '客户端：Android App（语音桥异常，请安装新版 APK）' + (RECORD_BRIDGE ? ' · 原生录音可用' : (CAN_WEB_ASR ? ' · 网页录音可用' : ''));
   else el.textContent = '客户端：浏览器（网页版）' + (CAN_WEB_ASR ? ' · 录音识别可用' : '');
 }
 renderClientInfo();
