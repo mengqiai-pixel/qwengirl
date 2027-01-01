@@ -99,7 +99,7 @@ public class MainActivity extends Activity {
         s.setGeolocationEnabled(false);
         s.setSaveFormData(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.12");
+        s.setUserAgentString(s.getUserAgentString() + " ZhixiaApp/1.13");
         web.setBackgroundColor(Color.parseColor("#FAF5EC"));
         web.addJavascriptInterface(new VoiceBridge(this), "ZhixiaNative");
         web.setWebViewClient(new WebViewClient() {
@@ -426,7 +426,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "1.12";
+            return "1.13";
         }
 
         @JavascriptInterface
