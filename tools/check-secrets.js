@@ -36,8 +36,19 @@ const RULES = [
   ['本机绝对路径', /(?:^|[^A-Za-z0-9_])(?:[A-Za-z]:[\\/]Users[\\/]|\/root\/|\/home\/[a-z0-9_-]+\/|~\/\.capy|\$HOME\/\.capy)/],
   ['私钥', /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/],
   ['API Key 字面量', /\bsk-[A-Za-z0-9_-]{16,}\b|\b(?:api[_-]?key|secret[_-]?key|access[_-]?token)\s*[:=]\s*['"][A-Za-z0-9_\-]{12,}['"]/i],
+  ['Google API Key', /\bAIza[0-9A-Za-z_-]{35}\b/],
+  ['硬编码 Key/Token 字面量', /\b[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET)\s*[:=]\s*['"][A-Za-z0-9_+/=\-]{20,}['"]/],
   ['密码字面量', /\b(?:accessPassword|password|passwd|pwd)\s*[:=]\s*['"][^'"\s]{4,}['"]/i],
 ];
+
+/* 明确属于公开资料、不是私人凭证的值（命中这些值不算泄露；其它同类 key 仍会被拦） */
+const PUBLIC_VALUES = [
+  'AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw', // Chromium 开源自带的公开 speech-api 演示 key（Chrome 内置、speech_recognition 默认值）
+  '6A5AA1D4EAFF4E9FB37E23D68491D6F4', // Edge 神经语音的公开 Trusted Client Token（Edge 客户端内置，edge-tts 等开源库通用，不是账号凭证）
+];
+function isPublicValue(hit) {
+  return PUBLIC_VALUES.some(v => hit && hit.includes(v));
+}
 
 function mask(s) {
   return s.length <= 6 ? '***' : s.slice(0, 3) + '***' + s.slice(-2);
@@ -57,7 +68,7 @@ function scanText(text, label, findings) {
     if (PLACEHOLDER_RE.test(line)) continue;
     for (const [name, rule] of RULES) {
       const hit = matchRule(rule, line);
-      if (hit) findings.push({ label, line: i + 1, rule: name, hit: mask(hit) });
+      if (hit && !isPublicValue(hit)) findings.push({ label, line: i + 1, rule: name, hit: mask(hit) });
     }
   }
 }
@@ -103,7 +114,7 @@ function scanHistory(findings) {
       if (body.length > 4000 || PLACEHOLDER_RE.test(body)) continue;
       for (const [name, rule] of RULES) {
         const hit = matchRule(rule, body);
-        if (hit) findings.push({ label: 'history ' + commit + ' ' + (file || '?'), line: lineNo, rule: name, hit: mask(hit) });
+        if (hit && !isPublicValue(hit)) findings.push({ label: 'history ' + commit + ' ' + (file || '?'), line: lineNo, rule: name, hit: mask(hit) });
       }
     }
   }

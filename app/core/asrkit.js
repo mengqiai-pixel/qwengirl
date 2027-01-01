@@ -1,6 +1,11 @@
 'use strict';
 /* 语音识别（ASR）：把 16k 单声道 16-bit PCM 交给识别接口，返回文字。
  * 默认用 Google speech-api v2（无需用户配置密钥），失败时抛错由调用方降级。
+ *
+ * 注意：下面的 DEFAULT_KEY 不是私人密钥，是 Chromium 开源项目里公开的 speech-api 演示 key
+ * （Chrome 自带、开源项目 speech_recognition 也默认用它，公开多年；Google 随时可能停用）。
+ * 它只能访问这个公开识别端点，不代表任何账号权限；想用自己的 key 用 ASR_KEY 环境变量
+ * 或 config.asr.key 覆盖。tools/check-secrets.js 对这个公开 key 做了白名单，其它 AIza… 仍会被拦。
  */
 
 const DEFAULT_URL = 'https://www.google.com/speech-api/v2/recognize';
